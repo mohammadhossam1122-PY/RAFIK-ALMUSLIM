@@ -1,0 +1,94 @@
+name: Build Noor Android APK & iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android scaffolding if needed
+        working-directory: noor_flutter
+        run: |
+          mkdir -p /tmp/backup_manifest
+          cp android/app/src/main/AndroidManifest.xml /tmp/backup_manifest/AndroidManifest.xml 2>/dev/null || true
+          flutter create . --org com.noor.devotion --project-name noor_flutter --platforms=android
+          cp /tmp/backup_manifest/AndroidManifest.xml android/app/src/main/AndroidManifest.xml 2>/dev/null || true
+
+      - name: Install dependencies
+        working-directory: noor_flutter
+        run: flutter pub get
+
+      - name: Build Android APK
+        working-directory: noor_flutter
+        run: flutter build apk --release
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noor-Android-Release-APK
+          path: noor_flutter/build/app/outputs/flutter-apk/app-release.apk
+
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate iOS scaffolding if needed
+        working-directory: noor_flutter
+        run: |
+          mkdir -p /tmp/backup_plist
+          cp ios/Runner/Info.plist /tmp/backup_plist/Info.plist 2>/dev/null || true
+          flutter create . --org com.noor.devotion --project-name noor_flutter --platforms=ios
+          cp /tmp/backup_plist/Info.plist ios/Runner/Info.plist 2>/dev/null || true
+
+      - name: Install dependencies
+        working-directory: noor_flutter
+        run: flutter pub get
+
+      - name: Build iOS App (Archive)
+        working-directory: noor_flutter
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Payload into IPA
+        working-directory: noor_flutter
+        run: |
+          mkdir -p build/ios/iphoneos/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ios/iphoneos/Payload/
+          cd build/ios/iphoneos
+          zip -r Noor_iOS_unsigned.ipa Payload
+          cd ../../..
+
+      - name: Upload iOS IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noor-iOS-App-IPA
+          path: noor_flutter/build/ios/iphoneos/Noor_iOS_unsigned.ipa
