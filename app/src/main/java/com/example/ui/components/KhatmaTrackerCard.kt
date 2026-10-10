@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -38,7 +39,24 @@ fun KhatmaTrackerCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("noor_khatma_prefs", Context.MODE_PRIVATE) }
+    val prefs = remember {
+        val oldPrefs = context.getSharedPreferences("noor_khatma_prefs", Context.MODE_PRIVATE)
+        val newPrefs = context.getSharedPreferences("rafiq_khatma_prefs", Context.MODE_PRIVATE)
+        if (oldPrefs.all.isNotEmpty() && newPrefs.all.isEmpty()) {
+            val editor = newPrefs.edit()
+            oldPrefs.all.forEach { (k, v) ->
+                when (v) {
+                    is Int -> editor.putInt(k, v)
+                    is String -> editor.putString(k, v)
+                    is Boolean -> editor.putBoolean(k, v)
+                    is Long -> editor.putLong(k, v)
+                    is Float -> editor.putFloat(k, v)
+                }
+            }
+            editor.apply()
+        }
+        newPrefs
+    }
 
     val todayStr = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()) }
 
@@ -88,6 +106,7 @@ fun KhatmaTrackerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -99,13 +118,13 @@ fun KhatmaTrackerCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MenuBook,
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
                             contentDescription = null,
                             tint = IslamicGold,
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "متابعة الختمة القرآنية",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -165,7 +184,11 @@ fun KhatmaTrackerCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = "قراءة اليوم: $pagesReadToday من $pagesPerDay صفحة",
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold)
@@ -173,8 +196,8 @@ fun KhatmaTrackerCard(
                     val remainingToday = (pagesPerDay - pagesReadToday).coerceAtLeast(0)
                     Text(
                         text = if (remainingToday == 0) "🎉 تم إنجاز ورد اليوم بحمد الله!" else "متبقي $remainingToday صفحة لإكمال ورد اليوم",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (remainingToday == 0) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (remainingToday == 0) Color(0xFF4CAF50) else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 

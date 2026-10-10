@@ -30,9 +30,9 @@ abstract class AppDatabase : RoomDatabase() {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "noor_islamic_db"
+                    "rafiq_islamic_db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .fallbackToDestructiveMigration(true)
                     .addCallback(AppDatabaseCallback(scope))
                     .build()
                 INSTANCE = instance

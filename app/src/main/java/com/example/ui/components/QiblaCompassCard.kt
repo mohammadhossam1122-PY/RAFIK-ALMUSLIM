@@ -121,7 +121,13 @@ fun QiblaCompassCard(
     LaunchedEffect(isAligned) {
         if (isAligned) {
             try {
-                val vib = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                    vibratorManager?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     vib?.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
                 } else {

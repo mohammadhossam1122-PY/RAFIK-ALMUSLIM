@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.example.service.GregorianDate
 import com.example.service.HijriCalendarHelper
 import com.example.service.HijriDate
-import com.example.ui.NoorUiState
+import com.example.ui.RafiqUiState
 import com.example.ui.theme.IslamicGold
 import java.util.Calendar
 
@@ -44,7 +44,7 @@ private val GREGORIAN_MONTHS_AR = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HijriDateConverterCard(
-    uiState: NoorUiState,
+    uiState: RafiqUiState,
     apiHijriDate: String? = null,
     onAdjustHijri: (Int) -> Unit,
     modifier: Modifier = Modifier

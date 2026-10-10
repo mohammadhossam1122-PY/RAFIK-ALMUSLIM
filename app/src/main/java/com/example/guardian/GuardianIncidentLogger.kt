@@ -20,13 +20,22 @@ data class IncidentRecord(
  */
 object GuardianIncidentLogger {
 
-    private const val PREFS_NAME = "noor_guardian_incidents"
+    private const val PREFS_NAME = "rafiq_guardian_incidents"
     private const val KEY_INCIDENTS = "incident_logs"
     private const val MAX_LOGS = 100
 
+    private fun getPrefs(context: Context): android.content.SharedPreferences {
+        val oldPrefs = context.getSharedPreferences("noor_guardian_incidents", Context.MODE_PRIVATE)
+        val newPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (oldPrefs.contains(KEY_INCIDENTS) && !newPrefs.contains(KEY_INCIDENTS)) {
+            newPrefs.edit().putString(KEY_INCIDENTS, oldPrefs.getString(KEY_INCIDENTS, "[]")).apply()
+        }
+        return newPrefs
+    }
+
     fun logIncident(context: Context, appPackage: String, matchedWord: String, category: String) {
         try {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val prefs = getPrefs(context)
             val jsonStr = prefs.getString(KEY_INCIDENTS, "[]") ?: "[]"
             val array = JSONArray(jsonStr)
 

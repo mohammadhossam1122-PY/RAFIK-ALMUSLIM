@@ -41,7 +41,7 @@ class GuardianAccessibilityService : AccessibilityService() {
         // Check if Guardian feature is enabled by user/parent
         if (!ContentFilterEngine.isGuardianEnabled(this)) return
 
-        // Skip events coming from the Noor app itself to avoid duplicate handling
+        // Skip events coming from the Rafiq app itself to avoid duplicate handling
         val pkg = event.packageName?.toString() ?: ""
         if (pkg == packageName) return
 

@@ -34,14 +34,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DhikrEntity
-import com.example.ui.NoorUiState
-import com.example.ui.NoorViewModel
+import com.example.ui.RafiqUiState
+import com.example.ui.RafiqViewModel
 import com.example.ui.theme.IslamicGold
 
 @Composable
 fun AdhkarScreen(
-    uiState: NoorUiState,
-    viewModel: NoorViewModel,
+    uiState: RafiqUiState,
+    viewModel: RafiqViewModel,
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -290,7 +290,7 @@ fun AdhkarScreen(
             LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 2.dp)
+                contentPadding = PaddingValues(start = 2.dp, end = 28.dp, top = 2.dp, bottom = 2.dp)
             ) {
                 items(categories.size) { i ->
                     val (catKey, catTitle) = categories[i]

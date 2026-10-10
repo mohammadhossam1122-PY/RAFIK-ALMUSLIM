@@ -4,7 +4,6 @@ import com.example.guardian.ContentFilterEngine
 import com.example.guardian.ViolationCategory
 import com.example.security.SecurityManager
 import com.example.service.QiblaCalculator
-import com.example.ui.components.TajweedAnnotator
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.*
 import org.junit.Test
@@ -30,6 +29,66 @@ class GuardianAndFeaturesTest {
         assertFalse("Insult 'حمار' should be removed", output.contains("حمار"))
         assertTrue("Rest of sentence must remain intact", output.contains("السلام عليكم يا أخي"))
         assertTrue("Rest of sentence must remain intact", output.contains("كيف حالك"))
+
+        // Legitimate search queries MUST remain 100% untouched by sanitization!
+        val searchInput = "أريد البحث عن صورة كلب جميلة"
+        val searchOutput = ContentFilterEngine.sanitizeProfanity(searchInput)
+        assertEquals("Legitimate animal queries must not be altered", searchInput, searchOutput)
+    }
+
+    @Test
+    fun testContentFilterEngine_contextualAnimalTermsAllowedInSearchAndBlockedInAbuse() {
+        // 1. Legitimate search, informational, educational, and Quranic queries (MUST BE SAFE)
+        val safeQueries = listOf(
+            "صورة كلب",
+            "صور كلاب",
+            "كلب",
+            "الكلب",
+            "كلاب للبيع",
+            "كلب هاسكي",
+            "أنواع الكلاب وأسعارها",
+            "طعام كلاب بيطري",
+            "تدريب الكلاب على الحراسة",
+            "حكم تربية الكلاب في الإسلام",
+            "وكلبهم باسط ذراعيه بالوصيد",
+            "حمار وحشي أفريقي",
+            "خنزير بري في الغابة",
+            "عالم الحيوان للأطفال",
+            "حيوان أليف لطيف",
+            "صوت القرد في الحديقة"
+        )
+        for (q in safeQueries) {
+            val res = ContentFilterEngine.checkText(q)
+            assertFalse("Query '$q' should be recognized as safe and allowed", res.isViolating)
+        }
+
+        // 2. Direct personal abuse and curses using animal words (MUST BE BLOCKED)
+        val abusiveQueries = listOf(
+            "يا كلب",
+            "ياكلب",
+            "يا حمار",
+            "ياحمار",
+            "يا خنزير",
+            "ياخنزير",
+            "يا حيوان",
+            "ياحيوان",
+            "يا قرد",
+            "انت كلب",
+            "أنت حمار",
+            "إنك خنزير",
+            "هو حيوان",
+            "ابن الكلب",
+            "ولاد الكلب",
+            "ابن الحمار",
+            "كلب حقير",
+            "حمار غبي",
+            "يلعن كلبك"
+        )
+        for (q in abusiveQueries) {
+            val res = ContentFilterEngine.checkText(q)
+            assertTrue("Abusive phrase '$q' must be detected as a violation", res.isViolating)
+            assertEquals("Abusive phrase '$q' must be categorized as PROFANITY", ViolationCategory.PROFANITY, res.category)
+        }
     }
 
     @Test
@@ -131,13 +190,6 @@ class GuardianAndFeaturesTest {
     }
 
     @Test
-    fun testTajweedAnnotator_formatting() {
-        val sampleVerse = "إِنَّ ٱللَّهَ مَعَ ٱلصَّٰبِرِينَ"
-        val annotated = TajweedAnnotator.formatTajweed(sampleVerse, Color.Black, isTajweedEnabled = true)
-        assertEquals(sampleVerse, annotated.text)
-    }
-
-    @Test
     fun testAppThemeMode_valuesAndDefaults() {
         val modes = com.example.ui.theme.AppThemeMode.entries
         assertEquals(3, modes.size)
@@ -145,7 +197,146 @@ class GuardianAndFeaturesTest {
         assertTrue(modes.contains(com.example.ui.theme.AppThemeMode.LIGHT))
         assertTrue(modes.contains(com.example.ui.theme.AppThemeMode.DARK))
 
-        val defaultState = com.example.ui.NoorUiState()
+        val defaultState = com.example.ui.RafiqUiState()
         assertEquals(com.example.ui.theme.AppThemeMode.SYSTEM, defaultState.themeMode)
     }
+
+    @Test
+    fun testAppThemePreset_customThemePresetAndModes() {
+        val presets = com.example.ui.theme.AppThemePreset.entries
+        assertEquals(5, presets.size)
+        assertTrue(presets.contains(com.example.ui.theme.AppThemePreset.MIDNIGHT_NAVY))
+        assertTrue(presets.contains(com.example.ui.theme.AppThemePreset.EMERALD))
+        assertTrue(presets.contains(com.example.ui.theme.AppThemePreset.WARM_SAND))
+        assertTrue(presets.contains(com.example.ui.theme.AppThemePreset.OLED_BLACK))
+        assertTrue(presets.contains(com.example.ui.theme.AppThemePreset.CUSTOM))
+
+        assertEquals(com.example.ui.theme.AppThemePreset.MIDNIGHT_NAVY, com.example.ui.theme.AppThemePreset.fromId("MIDNIGHT_NAVY"))
+        assertEquals(com.example.ui.theme.AppThemePreset.CUSTOM, com.example.ui.theme.AppThemePreset.fromId("CUSTOM"))
+        assertEquals(com.example.ui.theme.AppThemePreset.MIDNIGHT_NAVY, com.example.ui.theme.AppThemePreset.fromId("UNKNOWN_ID"))
+        assertEquals(com.example.ui.theme.AppThemePreset.MIDNIGHT_NAVY, com.example.ui.theme.AppThemePreset.fromId(null))
+
+        assertTrue(com.example.ui.theme.CURATED_PRIMARY_SWATCHES.isNotEmpty())
+        assertTrue(com.example.ui.theme.CURATED_ACCENT_SWATCHES.isNotEmpty())
+    }
+
+    @Test
+    fun testCustomBackgroundMode_entriesAndResolutions() {
+        val bgModes = com.example.ui.theme.CustomBackgroundMode.entries
+        assertEquals(5, bgModes.size)
+        assertTrue(bgModes.contains(com.example.ui.theme.CustomBackgroundMode.OLED_BLACK))
+        assertTrue(bgModes.contains(com.example.ui.theme.CustomBackgroundMode.MIDNIGHT_NAVY))
+        assertTrue(bgModes.contains(com.example.ui.theme.CustomBackgroundMode.CHARCOAL))
+        assertTrue(bgModes.contains(com.example.ui.theme.CustomBackgroundMode.WARM_EARTH))
+        assertTrue(bgModes.contains(com.example.ui.theme.CustomBackgroundMode.LIGHT_IVORY))
+
+        assertEquals(com.example.ui.theme.CustomBackgroundMode.OLED_BLACK, com.example.ui.theme.CustomBackgroundMode.fromId("OLED_BLACK"))
+        assertEquals(com.example.ui.theme.CustomBackgroundMode.LIGHT_IVORY, com.example.ui.theme.CustomBackgroundMode.fromId("LIGHT_IVORY"))
+        assertEquals(com.example.ui.theme.CustomBackgroundMode.MIDNIGHT_NAVY, com.example.ui.theme.CustomBackgroundMode.fromId("INVALID"))
+        assertEquals(com.example.ui.theme.CustomBackgroundMode.MIDNIGHT_NAVY, com.example.ui.theme.CustomBackgroundMode.fromId(null))
+    }
+
+    @Test
+    fun testBuildCustomColorScheme_generatesConsistentColorSchemes() {
+        val primary = Color(0xFF0F603E)
+        val accent = Color(0xFFF5C757)
+
+        // Dark custom scheme
+        val darkScheme = com.example.ui.theme.buildCustomColorScheme(
+            primaryColor = primary,
+            accentColor = accent,
+            bgMode = com.example.ui.theme.CustomBackgroundMode.MIDNIGHT_NAVY,
+            isDark = true
+        )
+        assertNotNull(darkScheme)
+        assertEquals(primary, darkScheme.primaryContainer)
+        assertEquals(accent, darkScheme.secondary)
+
+        // Light ivory scheme
+        val lightScheme = com.example.ui.theme.buildCustomColorScheme(
+            primaryColor = primary,
+            accentColor = accent,
+            bgMode = com.example.ui.theme.CustomBackgroundMode.LIGHT_IVORY,
+            isDark = true
+        )
+        assertNotNull(lightScheme)
+        assertEquals(primary, lightScheme.primary)
+
+        // Light mode test
+        val lightModeScheme = com.example.ui.theme.buildCustomColorScheme(
+            primaryColor = primary,
+            accentColor = accent,
+            bgMode = com.example.ui.theme.CustomBackgroundMode.CHARCOAL,
+            isDark = false
+        )
+        assertNotNull(lightModeScheme)
+        assertEquals(primary, lightModeScheme.primary)
+    }
+
+    @Test
+    fun testIslamicKnowledgeBase_coverageAndEvidences() {
+        val kb = com.example.ui.components.ISLAMIC_KNOWLEDGE_BASE
+        assertTrue("Knowledge base should contain at least 15 verified Q&As", kb.size >= 15)
+
+        val categories = kb.map { it.category }.distinct()
+        assertTrue("Must cover أحكام الصلاة", categories.contains("أحكام الصلاة"))
+        assertTrue("Must cover الطهارة", categories.contains("الطهارة"))
+        assertTrue("Must cover الصيام", categories.contains("الصيام"))
+        assertTrue("Must cover الاستخارة", categories.any { it.contains("الاستخارة") })
+        assertTrue("Must cover تفسير القرآن", categories.contains("تفسير القرآن"))
+        assertTrue("Must cover الأذكار المأثورة", categories.contains("الأذكار المأثورة"))
+
+        for (item in kb) {
+            assertTrue("Question title should not be blank", item.questionTitle.isNotBlank())
+            assertTrue("Keywords must not be empty", item.keywords.isNotEmpty())
+            assertTrue("Answer must not be blank", item.answer.isNotBlank())
+            assertTrue("Answer length should be substantial", item.answer.length > 50)
+        }
+    }
+
+    @Test
+    fun testGenerateContextualIslamicAnswer_variousTopics() {
+        val prayerAnswer = com.example.ui.components.generateContextualIslamicAnswer("ما فضل المحافظة على الصلاة؟")
+        assertTrue(prayerAnswer.contains("الصلاة"))
+
+        val quranAnswer = com.example.ui.components.generateContextualIslamicAnswer("كيف أتدبر القرآن الكريم والمصحف؟")
+        assertTrue(quranAnswer.contains("القرآن"))
+
+        val fastingAnswer = com.example.ui.components.generateContextualIslamicAnswer("ما هي سنن صيام رمضان؟")
+        assertTrue(fastingAnswer.contains("الصيام"))
+
+        val duaAnswer = com.example.ui.components.generateContextualIslamicAnswer("أريد أدعية مستجابة لقضاء الحاجة")
+        assertTrue(duaAnswer.contains("الدعاء"))
+
+        val zakatAnswer = com.example.ui.components.generateContextualIslamicAnswer("كيف أحسب زكاة المال والصدقة؟")
+        assertTrue(zakatAnswer.contains("الزكاة"))
+
+        val tawbahAnswer = com.example.ui.components.generateContextualIslamicAnswer("كيف أتوب من الذنوب وما هي شروط التوبة؟")
+        assertTrue(tawbahAnswer.contains("التوبة"))
+
+        val hajjAnswer = com.example.ui.components.generateContextualIslamicAnswer("ما هي مناسك الحج والعمرة؟")
+        assertTrue(hajjAnswer.contains("العمرة") || hajjAnswer.contains("الحج"))
+
+        val istikharaAnswer = com.example.ui.components.generateContextualIslamicAnswer("كيف أصلي صلاة الاستخارة؟")
+        assertTrue(istikharaAnswer.contains("الاستخارة"))
+
+        val dhikrAnswer = com.example.ui.components.generateContextualIslamicAnswer("ما أجر التسبيح والذكر؟")
+        assertTrue(dhikrAnswer.contains("الذكر"))
+
+        val parentsAnswer = com.example.ui.components.generateContextualIslamicAnswer("ما فضل بر الوالدين والإحسان إليهما؟")
+        assertTrue(parentsAnswer.contains("الوالدين"))
+
+        val patienceAnswer = com.example.ui.components.generateContextualIslamicAnswer("أنا في هم وضيق وبلاء شديد وأحتاج إلى الصبر")
+        assertTrue(patienceAnswer.contains("الصبر"))
+
+        val mannersAnswer = com.example.ui.components.generateContextualIslamicAnswer("ما فضل حسن الخلق والأدب والمعاملة الحسنة؟")
+        assertTrue(mannersAnswer.contains("الخلق"))
+
+        val afterlifeAnswer = com.example.ui.components.generateContextualIslamicAnswer("تذكر الموت وحضور الجنازة والاستعداد للآخرة")
+        assertTrue(afterlifeAnswer.contains("الموت"))
+
+        val generalAnswer = com.example.ui.components.generateContextualIslamicAnswer("موضوع غير معروف بتاتا")
+        assertTrue(generalAnswer.contains("بارك الله فيك"))
+    }
 }
+

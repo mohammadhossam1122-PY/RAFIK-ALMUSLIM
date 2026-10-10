@@ -14,23 +14,44 @@ class PrayerNotificationReceiver : BroadcastReceiver() {
         if (intent == null) return
 
         when (intent.action) {
+            SmartNotificationManager.ACTION_PRAYER,
             "com.example.ACTION_PRAYER_NOTIFICATION" -> {
                 val prayerName = intent.getStringExtra("PRAYER_NAME") ?: "الصلاة"
+                val prayerKey = intent.getStringExtra("PRAYER_KEY") ?: ""
+                val prayerTime = intent.getStringExtra("PRAYER_TIME") ?: ""
+
+                // 1. Send High-Priority Prayer Notification with Stop Action
                 SmartNotificationManager.sendPrayerNotification(
                     context = context,
                     prayerName = prayerName
                 )
-                val selectedSound = com.example.service.AzanAudioPlayer.getSelectedAzanSound(context)
-                com.example.service.AzanAudioPlayer.playAzan(
-                    context = context.applicationContext,
-                    sound = selectedSound
-                )
+
+                // 2. Play Selected Azan Audio with WakeLock (never for sunrise)
+                if (!prayerName.contains("شروق")) {
+                    val selectedSound = com.example.service.AzanAudioPlayer.getSelectedAzanSound(context)
+                    com.example.service.AzanAudioPlayer.playAzan(
+                        context = context.applicationContext,
+                        sound = selectedSound
+                    )
+                }
+
+                // 3. Reschedule tomorrow's alarm for this prayer so it rings daily
+                if (prayerTime.isNotBlank()) {
+                    SmartNotificationManager.rescheduleSinglePrayerTomorrow(
+                        context = context,
+                        prayerName = prayerName,
+                        prayerKey = prayerKey,
+                        timeString = prayerTime
+                    )
+                }
             }
+            SmartNotificationManager.ACTION_STOP_AZAN,
             "com.example.ACTION_STOP_AZAN" -> {
                 com.example.service.AzanAudioPlayer.stopAzan()
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
                 manager?.cancel(SmartNotificationManager.PRAYER_NOTIFICATION_ID)
             }
+            SmartNotificationManager.ACTION_ADHKAR,
             "com.example.ACTION_ADHKAR_NOTIFICATION" -> {
                 val isMorning = intent.getBooleanExtra("IS_MORNING", true)
                 val title = if (isMorning) "أذكار الصباح المباركة" else "أذكار المساء وحفظ النفس"
@@ -45,9 +66,6 @@ class PrayerNotificationReceiver : BroadcastReceiver() {
                     body = body,
                     isPrayer = false
                 )
-            }
-            Intent.ACTION_BOOT_COMPLETED -> {
-                // Re-arm alarms safely on device reboot
             }
         }
     }

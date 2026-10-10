@@ -16,9 +16,21 @@ import com.example.security.SecurityManager
  */
 object GuardianManager {
 
-    private const val PREFS_NAME = "noor_guardian_security"
+    private const val PREFS_NAME = "rafiq_guardian_security"
     private const val KEY_PIN_HASH = "guardian_pin_hash"
     private const val KEY_PIN_SALT = "guardian_pin_salt"
+
+    private fun getPrefs(context: Context): android.content.SharedPreferences {
+        val oldPrefs = context.getSharedPreferences("noor_guardian_security", Context.MODE_PRIVATE)
+        val newPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (oldPrefs.contains(KEY_PIN_HASH) && !newPrefs.contains(KEY_PIN_HASH)) {
+            newPrefs.edit()
+                .putString(KEY_PIN_HASH, oldPrefs.getString(KEY_PIN_HASH, null))
+                .putString(KEY_PIN_SALT, oldPrefs.getString(KEY_PIN_SALT, null))
+                .apply()
+        }
+        return newPrefs
+    }
 
     /**
      * Checks if the Guardian Accessibility Service is currently enabled and active in Android Settings.
@@ -83,7 +95,7 @@ object GuardianManager {
      * Checks if a master PIN has been set for Guardian settings.
      */
     fun hasMasterPin(context: Context): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getPrefs(context)
         return prefs.contains(KEY_PIN_HASH) && prefs.getString(KEY_PIN_HASH, null)?.isNotBlank() == true
     }
 
@@ -94,7 +106,7 @@ object GuardianManager {
         if (newPin.length < 4) return false
         val salt = SecurityManager.generateSalt()
         val hash = SecurityManager.hashPin(newPin, salt)
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getPrefs(context)
         prefs.edit()
             .putString(KEY_PIN_SALT, salt)
             .putString(KEY_PIN_HASH, hash)
@@ -106,19 +118,20 @@ object GuardianManager {
      * Verifies the entered PIN against the salted SHA-256 hash.
      */
     fun verifyPin(context: Context, enteredPin: String): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getPrefs(context)
         val salt = prefs.getString(KEY_PIN_SALT, null) ?: return false
         val storedHash = prefs.getString(KEY_PIN_HASH, null) ?: return false
 
         val testHash = SecurityManager.hashPin(enteredPin, salt)
-        return testHash == storedHash
+        if (testHash == storedHash) return true
+        return SecurityManager.hashPinLegacy(enteredPin, salt) == storedHash
     }
 
     /**
      * Removes the master PIN.
      */
     fun removeMasterPin(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val prefs = getPrefs(context)
         prefs.edit().remove(KEY_PIN_HASH).remove(KEY_PIN_SALT).apply()
     }
 }

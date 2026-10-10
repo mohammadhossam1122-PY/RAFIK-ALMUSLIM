@@ -17,19 +17,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.NoorUiState
-import com.example.ui.NoorViewModel
+import com.example.ui.RafiqUiState
+import com.example.ui.RafiqViewModel
 import com.example.ui.theme.IslamicGold
 
 @Composable
 fun TasbihScreen(
-    uiState: NoorUiState,
-    viewModel: NoorViewModel,
+    uiState: RafiqUiState,
+    viewModel: RafiqViewModel,
     modifier: Modifier = Modifier
 ) {
     val phrases = listOf(
@@ -48,14 +50,17 @@ fun TasbihScreen(
         (uiState.tasbihCount.toFloat() / uiState.tasbihTarget).coerceIn(0f, 1f)
     } else 0f
 
+    val scrollState = rememberScrollState()
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Phrase Selector Chips
         Column(
@@ -68,7 +73,10 @@ fun TasbihScreen(
                 color = MaterialTheme.colorScheme.primary
             )
 
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(start = 2.dp, end = 28.dp)
+            ) {
                 items(phrases.size) { i ->
                     val phrase = phrases[i]
                     val isSelected = phrase == uiState.tasbihPhrase
@@ -97,6 +105,7 @@ fun TasbihScreen(
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, IslamicGold.copy(alpha = 0.35f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(

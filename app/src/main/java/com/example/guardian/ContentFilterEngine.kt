@@ -31,7 +31,7 @@ enum class ViolationCategory(val titleAr: String) {
  */
 object ContentFilterEngine {
 
-    private const val PREFS_NAME = "noor_guardian_prefs"
+    private const val PREFS_NAME = "rafiq_guardian_prefs"
     private const val KEY_CUSTOM_WORDS = "guardian_custom_words"
     private const val KEY_GUARDIAN_ENABLED = "guardian_enabled"
     private const val KEY_AUTO_ERASE = "guardian_auto_erase"
@@ -42,13 +42,89 @@ object ContentFilterEngine {
     private val TASHKEEL_REGEX = Pattern.compile("[\\u064B-\\u0652\\u0670\\u0640]")
 
     // Built-in baseline Arabic & English profanity / slur dictionaries (fallback & offline core)
+    // NOTE: Bare animal words (كلب, حمار, خنزير, حيوان) are NOT unconditional profanities,
+    // as they are standard nouns for search, animals, media (صور كلاب), and religion (أهل الكهف).
+    // They are only considered violations when used in direct abusive syntax (يا كلب, انت حمار, ابن الكلب).
     private val ARABIC_PROFANITY_ROOTS = setOf(
-        "شتم", "لعن", "سب", "كلب", "حمار", "حقير", "سافل", "واطي", "منحط",
+        "شتم", "لعن", "سب", "حقير", "سافل", "واطي", "منحط",
         "تفو", "يلعن", "قذر", "نجس", "ياكلب", "ياحمار", "ياحقير", "ياسافل",
-        "خنزير", "عرص", "شرموط", "شرموطة", "قحبة", "منيك", "منيوك", "كس",
+        "عرص", "شرموط", "شرموطة", "قحبة", "منيك", "منيوك", "كس",
         "طيز", "زب", "سكس", "بورن", "نيك", "تناك", "ديوس", "لوطي", "مخنث",
         "عرصة", "خول", "ميبون", "فاسق", "فاجر", "ابن الكلب", "ابن الحرام",
-        "ابن القحبة", "ابن الشرموطة", "ياواطي", "يانجس", "ياخنزير", "لعنة"
+        "ابن القحبة", "ابن الشرموطة", "ياواطي", "يانجس", "ياخنزير", "لعنة",
+        "ياحيوان", "ابن الحمار", "ابن الخنزير"
+    )
+
+    // Contextual animal terms that can be legitimate nouns OR verbal abuse depending on context
+    val CONTEXTUAL_ANIMAL_TERMS = setOf(
+        "كلب", "الكلب", "كلاب", "الكلاب", "كلبه", "كلبة", "الكلبة", "الكلبه",
+        "حمار", "الحمار", "حمير", "الحمير", "حماره", "حمارة", "الحمارة", "الحماره",
+        "خنزير", "الخنزير", "خنازير", "الخنازير",
+        "حيوان", "الحيوان", "حيوانات", "الحيوانات",
+        "ثور", "الثور", "ثيران", "الثيران",
+        "بغل", "البغل", "بغال", "البغال",
+        "قرد", "القرد", "قرود", "القرود"
+    )
+
+    // Legitimate contexts where animal terms are informative, educational, media, or religious (100% safe)
+    val LEGITIMATE_ANIMAL_CONTEXT_KEYWORDS = setOf(
+        // Media & Visuals
+        "صورة", "صوره", "صور", "فيديو", "فيديوهات", "مقطع", "مقاطع", "لقطة", "لقطات",
+        "خلفية", "خلفيات", "رسم", "رسومات", "كرتون", "انمي", "فيلم", "افلام", "أفلام", "وثائقي",
+        "صوت", "أصوات", "اصوات", "نباح", "نهيق", "عواء", "wallpaper", "photo", "image", "video", "picture",
+
+        // Breeds, Species & Zoology
+        "نوع", "أنواع", "انواع", "فصيلة", "فصائل", "سلالة", "سلالات", "بري", "وحشي", "مائي",
+        "هاسكي", "جيرمن", "بيتبول", "دوبرمان", "لولو", "جولدن", "بلدي", "شيواوا", "بوكسر", "روتوايلر", "جري هاوند",
+        "جرو", "جروه", "جراء", "صغير", "انثى", "ذكر",
+
+        // Care, Training, Health & Veterinary
+        "تربية", "تدريب", "طعام", "أكل", "اكل", "غذاء", "وجبة", "علاج", "بيطري", "دكتور بيطري",
+        "تطعيم", "تطعيمات", "لقاح", "لقاحات", "دواء", "ادوية", "أدوية", "صحة", "مرض", "فطريات", "سعرات",
+        "حراسة", "بوليسي", "صيد", "أليف", "اليف", "اليفة", "أليفة",
+        "وفاء", "ذكاء", "سلوك", "تبني", "شراء", "بيع", "سعر", "اسعار", "أسعار", "متجر", "سوق", "قفص", "طوق", "بيت", "مأوى", "مزرعة", "حديقة", "محمية", "عالم",
+
+        // Natural species compounds
+        "بحر", "ماء", "وحشي", "بري", "غابة", "طبيعة", "غابات",
+
+        // Fiqh, Quranic, Islamic Context
+        "حكم", "فقه", "إسلام", "اسلام", "القرآن", "القران", "سورة", "آية", "اية", "تفسير",
+        "أهل الكهف", "اهل الكهف", "أصحاب الكهف", "اصحاب الكهف", "كلبهم", "طهارة", "نجاسة", "لعاب", "تطهير", "وضوء", "غسل", "حديث", "شريعة", "معلم"
+    )
+
+    // Direct abusive animal phrases (used for fast lookup and regex sanitization)
+    val DIRECT_ABUSIVE_ANIMAL_PHRASES = listOf(
+        "يا كلب", "يا كلبة", "يا كلاب", "ياكلب", "ياكلبة", "ياكلاب",
+        "يا حمار", "يا حمارة", "يا حمير", "ياحمار", "ياحمارة", "ياحمير",
+        "يا خنزير", "يا خنزيرة", "يا خنازير", "ياخنزير", "ياخنزيرة", "ياخنازير",
+        "يا حيوان", "يا حيوانات", "ياحيوان", "ياحيوانات",
+        "يا ثور", "يا بغل", "يا قرد", "يا قرود", "ياثور", "يابغل", "ياقرد", "ياقرود",
+        "انت كلب", "أنت كلب", "انتي كلبة", "أنتي كلبة", "انتم كلاب", "أنتم كلاب", "انتو كلاب", "انك كلب", "إنك كلب", "هو كلب", "هي كلبة",
+        "انت حمار", "أنت حمار", "انتي حمارة", "أنتي حمارة", "انتم حمير", "أنتم حمير", "انك حمار", "إنك حمار", "هو حمار", "هي حمارة",
+        "انت خنزير", "أنت خنزير", "انك خنزير", "هو خنزير",
+        "انت حيوان", "أنت حيوان", "انتي حيوانة", "أنتم حيوانات", "انك حيوان", "هو حيوان",
+        "انت ثور", "أنت ثور", "انت بغل", "أنت بغل", "انت قرد", "أنت قرد",
+        "ابن الكلب", "ابن كلب", "بنت الكلب", "بنت كلب", "ولاد الكلب", "اولاد الكلب", "أولاد الكلب", "عيال الكلب", "يا ابن الكلب", "ياابن الكلب",
+        "ابن الحمار", "ابن حمار", "بنت الحمار", "ولاد الحمار", "عيال الحمار",
+        "ابن الخنزير", "ابن خنزير", "بنت الخنزير", "ولاد الخنزير",
+        "ابن ستين كلب", "ولاد ستين كلب", "كلب ابن كلب", "حمار ابن حمار",
+        "كلب حقير", "كلب سافل", "كلب واطي", "كلب نجس", "كلب قذر", "كلب وسخ",
+        "حمار غبي", "حمار حقير", "خنزير قذر", "خنزير نجس", "حيوان نجس", "حيوان قذر"
+    )
+
+    // Structural regexes matching directed abuse using animal nouns
+    private val DIRECT_ANIMAL_ABUSE_PATTERNS = listOf(
+        // 1. Vocative abuse: يا كلب, يا حمار, يا خنزير...
+        Pattern.compile("(?:^|[\\s،,.:;!؟?_\\-])(?:يا|يـا|ياايها|ياأيها)(?:\\s+)?(?:ال)?(كلب|كلبه|كلبة|كلاب|حمار|حماره|حمارة|حمير|خنزير|خنازير|حيوان|حيوانات|ثور|ثيران|بغل|قرد|قرود)(?:$|[\\s،,.:;!؟?_\\-])", Pattern.CASE_INSENSITIVE),
+        // 2. Direct personal accusation: انت كلب, هو حمار, راك كلب...
+        Pattern.compile("(?:^|[\\s،,.:;!؟?_\\-])(?:انت|أنت|انتي|أنتي|انتم|أنتم|انتو|انتوا|انك|إنك|انكم|إنكم|هو|هي|هذا|هدا|ذاك|دا|دي|راك|راكم)\\s+(?:واحد\\s+|واحده\\s+|واحدة\\s+)?(?:ال)?(كلب|كلبه|كلبة|كلاب|حمار|حماره|حمارة|حمير|خنزير|خنازير|حيوان|حيوانات|ثور|بغل|قرد)(?:$|[\\s،,.:;!؟?_\\-])", Pattern.CASE_INSENSITIVE),
+        // 3. Lineage slander: ابن الكلب, ولاد الكلب, عيال الحمار...
+        Pattern.compile("(?:^|[\\s،,.:;!؟?_\\-])(?:ابن|إبن|ابنه|إبنه|ابنة|إبنة|بنت|ولاد|اولاد|أولاد|عيال|نسل|ذريه|ذرية|سلاله|سلالة)\\s+(?:ال)?(كلب|كلبه|كلبة|كلاب|حمار|حماره|حمارة|حمير|خنزير|خنازير|حيوان)(?:$|[\\s،,.:;!؟?_\\-])", Pattern.CASE_INSENSITIVE),
+        // 4. Animal paired with insult adjective: كلب حقير, حمار غبي...
+        Pattern.compile("(?:^|[\\s،,.:;!؟?_\\-])(?:ال)?(كلب|كلبه|كلبة|كلاب|حمار|حماره|حمارة|حمير|خنزير|خنازير|حيوان|حيوانات)\\s+(حقير|سافل|واطي|نجس|قذر|وسخ|ملعون|منحط|غبي|تافه|جربان|مسعور)(?:$|[\\s،,.:;!؟?_\\-])", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("(?:^|[\\s،,.:;!؟?_\\-])(حقير|سافل|واطي|نجس|قذر|وسخ|ملعون|منحط|غبي|تافه)\\s+(?:و)?(?:يا\\s+)?(?:ال)?(كلب|كلبه|كلبة|كلاب|حمار|حماره|حمارة|حمير|خنزير|حيوان)(?:$|[\\s،,.:;!؟?_\\-])", Pattern.CASE_INSENSITIVE),
+        // 5. Cursing / Damning: يلعن كلبك, تفو عليك يا كلب
+        Pattern.compile("(?:^|[\\s،,.:;!؟?_\\-])(?:يلعن|لعنه\\s+الله\\s+علي|لعنة\\s+الله\\s+على|تفو\\s+عليك\\s+يا|الله\\s+ياخذك\\s+يا)\\s*(?:ال)?(كلب|حمار|خنزير|حيوان)(?:$|[\\s،,.:;!؟?_\\-])", Pattern.CASE_INSENSITIVE)
     )
 
     private val ADULT_SEARCH_PATTERNS = listOf(
@@ -190,6 +266,12 @@ object ContentFilterEngine {
             }
 
             readArray("arabic_profanity", "words", loadedArabicProfanities, normalize = true)
+            // Ensure bare animal terms are never stored in loadedArabicProfanities as standalone bad words
+            synchronized(loadedArabicProfanities) {
+                val normalizedAnimalTerms = CONTEXTUAL_ANIMAL_TERMS.map { normalizeText(it) }.toSet()
+                loadedArabicProfanities.removeAll(normalizedAnimalTerms)
+                loadedArabicProfanities.removeAll(CONTEXTUAL_ANIMAL_TERMS)
+            }
             readArray("adult_and_pornographic", "words", loadedAdultPatterns, normalize = false)
             readArray("dating_and_hookup", "domains", loadedDatingDomains, normalize = false)
             readArray("gambling_and_betting", "domains", loadedGamblingDomains, normalize = false)
@@ -263,7 +345,20 @@ object ContentFilterEngine {
     }
 
     private fun getPrefs(context: Context): SharedPreferences {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val oldPrefs = context.getSharedPreferences("noor_guardian_prefs", Context.MODE_PRIVATE)
+        val newPrefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (oldPrefs.all.isNotEmpty() && newPrefs.all.isEmpty()) {
+            val editor = newPrefs.edit()
+            oldPrefs.all.forEach { (k, v) ->
+                when (v) {
+                    is Boolean -> editor.putBoolean(k, v)
+                    is String -> editor.putString(k, v)
+                    is Set<*> -> @Suppress("UNCHECKED_CAST") editor.putStringSet(k, v as Set<String>)
+                }
+            }
+            editor.apply()
+        }
+        return newPrefs
     }
 
     fun isGuardianEnabled(context: Context): Boolean {
@@ -357,15 +452,26 @@ object ContentFilterEngine {
 
         var result: String = text
 
-        // Collect all profanities: baseline + dynamic + custom
+        // 1. Sanitize direct animal abuse expressions first (e.g. "يا كلب", "انت حمار", "ابن الكلب")
+        for (pattern in DIRECT_ANIMAL_ABUSE_PATTERNS) {
+            try {
+                result = pattern.matcher(result).replaceAll(" ")
+            } catch (_: Exception) {}
+        }
+
+        // 2. Collect all profanities: baseline + dynamic + custom + abusive phrases
         val allProfanities = mutableSetOf<String>()
         allProfanities.addAll(ARABIC_PROFANITY_ROOTS)
         allProfanities.addAll(ENGLISH_PROFANITIES)
+        allProfanities.addAll(DIRECT_ABUSIVE_ANIMAL_PHRASES)
         synchronized(loadedArabicProfanities) { allProfanities.addAll(loadedArabicProfanities) }
         synchronized(loadedEnglishProfanities) { allProfanities.addAll(loadedEnglishProfanities) }
         synchronized(customWords) { allProfanities.addAll(customWords) }
 
-        // Sort descending by length so compound phrases ("ابن الكلب", "يا كلب") are matched before single words ("كلب")
+        // Ensure bare animal words are completely excluded so legitimate words/queries (like "كلب" in "صورة كلب") are preserved!
+        allProfanities.removeAll(CONTEXTUAL_ANIMAL_TERMS)
+
+        // Sort descending by length so compound phrases ("ابن الكلب", "يا كلب") are matched before single words
         val sortedList = allProfanities.filter { it.length >= 2 }.sortedByDescending { it.length }
 
         val tashkeel = "[\\u064B-\\u0652\\u0670\\u0640]*"
@@ -419,9 +525,31 @@ object ContentFilterEngine {
                     )
                 }
             }
+            // Check direct animal abuse patterns (e.g. "يا كلب", "انت حمار")
+            for (pattern in DIRECT_ANIMAL_ABUSE_PATTERNS) {
+                val m = pattern.matcher(normalized)
+                if (m.find()) {
+                    return FilterResult(
+                        isViolating = true,
+                        matchedWord = m.group().trim(),
+                        category = ViolationCategory.PROFANITY
+                    )
+                }
+            }
+            for (abusivePhrase in DIRECT_ABUSIVE_ANIMAL_PHRASES) {
+                val normPhrase = normalizeText(abusivePhrase)
+                if (normalized.contains(normPhrase)) {
+                    return FilterResult(
+                        isViolating = true,
+                        matchedWord = abusivePhrase,
+                        category = ViolationCategory.PROFANITY
+                    )
+                }
+            }
+
             // Check direct profanities
             for (w in words) {
-                if (ARABIC_PROFANITY_ROOTS.contains(w) || ENGLISH_PROFANITIES.contains(w)) {
+                if ((ARABIC_PROFANITY_ROOTS.contains(w) && !CONTEXTUAL_ANIMAL_TERMS.contains(w)) || ENGLISH_PROFANITIES.contains(w)) {
                     return FilterResult(
                         isViolating = true,
                         matchedWord = w,
@@ -603,9 +731,55 @@ object ContentFilterEngine {
             }
         }
 
+        // 9.5 Context-Aware Animal & Dual-Meaning Word Disambiguation
+        // Check if the query contains any animal term (like "كلب", "حمار", "خنزير", "حيوان")
+        val containsAnimalTerm = words.any { CONTEXTUAL_ANIMAL_TERMS.contains(it) } ||
+                CONTEXTUAL_ANIMAL_TERMS.any { normalized.contains(it) }
+
+        if (containsAnimalTerm) {
+            // Check if there is explicit direct abuse (e.g. "يا كلب", "انت حمار", "ابن الكلب")
+            for (pattern in DIRECT_ANIMAL_ABUSE_PATTERNS) {
+                val m = pattern.matcher(normalized)
+                if (m.find()) {
+                    return FilterResult(
+                        isViolating = true,
+                        matchedWord = m.group().trim(),
+                        category = ViolationCategory.PROFANITY
+                    )
+                }
+            }
+            for (abusivePhrase in DIRECT_ABUSIVE_ANIMAL_PHRASES) {
+                val normPhrase = normalizeText(abusivePhrase)
+                if (normalized.contains(normPhrase)) {
+                    return FilterResult(
+                        isViolating = true,
+                        matchedWord = abusivePhrase,
+                        category = ViolationCategory.PROFANITY
+                    )
+                }
+            }
+
+            // Check if it's legitimate context (media, search, care, species, biology, fiqh, Quran)
+            val hasLegitimateContext = words.any { LEGITIMATE_ANIMAL_CONTEXT_KEYWORDS.contains(it) } ||
+                    LEGITIMATE_ANIMAL_CONTEXT_KEYWORDS.any { normalized.contains(it) }
+            // Standalone or neutral query (1 or 2 neutral words, e.g. "كلب", "الكلب", "كلاب")
+            val isNeutralSearch = words.size <= 2 && !words.any { ARABIC_PROFANITY_ROOTS.contains(it) }
+
+            if (hasLegitimateContext || isNeutralSearch) {
+                // If the entire text contains no other offensive profanities, it's safe!
+                val hasOtherProfanity = words.any {
+                    (ARABIC_PROFANITY_ROOTS.contains(it) && !CONTEXTUAL_ANIMAL_TERMS.contains(it)) ||
+                    ENGLISH_PROFANITIES.contains(it)
+                }
+                if (!hasOtherProfanity) {
+                    return FilterResult(isViolating = false)
+                }
+            }
+        }
+
         // 10. Check Exact Words & Roots in Arabic Profanities
         for (w in words) {
-            if (ARABIC_PROFANITY_ROOTS.contains(w)) {
+            if (ARABIC_PROFANITY_ROOTS.contains(w) && !CONTEXTUAL_ANIMAL_TERMS.contains(w)) {
                 return FilterResult(
                     isViolating = true,
                     matchedWord = w,
@@ -620,7 +794,7 @@ object ContentFilterEngine {
                 )
             }
             synchronized(loadedArabicProfanities) {
-                if (loadedArabicProfanities.contains(w)) {
+                if (loadedArabicProfanities.contains(w) && !CONTEXTUAL_ANIMAL_TERMS.contains(w)) {
                     return FilterResult(
                         isViolating = true,
                         matchedWord = w,
@@ -641,7 +815,7 @@ object ContentFilterEngine {
 
         // 11. Check Substring Patterns for compound offensive phrases
         for (root in ARABIC_PROFANITY_ROOTS) {
-            if (root.length >= 4 && normalized.contains(root)) {
+            if (root.length >= 4 && !CONTEXTUAL_ANIMAL_TERMS.contains(root) && normalized.contains(root)) {
                 return FilterResult(
                     isViolating = true,
                     matchedWord = root,
@@ -651,7 +825,7 @@ object ContentFilterEngine {
         }
         synchronized(loadedArabicProfanities) {
             for (root in loadedArabicProfanities) {
-                if (root.length >= 4 && normalized.contains(root)) {
+                if (root.length >= 4 && !CONTEXTUAL_ANIMAL_TERMS.contains(root) && normalized.contains(root)) {
                     return FilterResult(
                         isViolating = true,
                         matchedWord = root,

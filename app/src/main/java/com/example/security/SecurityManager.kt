@@ -6,8 +6,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 /**
- * Enterprise-grade Security & OWASP Mobile Top 10 compliance manager.
- * Protects against XSS, SQL Injection, Brute-Force attacks, and insecure storage.
+ * Application security utilities:
+ * - Basic text sanitization for custom user entries (stripping script/HTML tags).
+ * - In-memory rate limiting to protect against brute-force PIN attempts.
+ * - Salted SHA-256 cryptographic hashing for app lock PIN protection.
  */
 object SecurityManager {
 
@@ -121,6 +123,13 @@ object SecurityManager {
 
     // --- 3. Cryptographic Hashing (Salted SHA-256) for Secure PIN ---
     fun hashPin(pin: String, salt: String): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val combined = "$salt:$pin:RafiqAppProtectedKey"
+        val bytes = md.digest(combined.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun hashPinLegacy(pin: String, salt: String): String {
         val md = MessageDigest.getInstance("SHA-256")
         val combined = "$salt:$pin:NoorAppProtectedKey"
         val bytes = md.digest(combined.toByteArray(Charsets.UTF_8))

@@ -21,7 +21,7 @@ class TafsirRepository(private val context: Context) {
         .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    private val prefs = context.getSharedPreferences("noor_tafsir_cache", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("rafiq_tafsir_cache", Context.MODE_PRIVATE)
 
     suspend fun getTafsir(
         surahNumber: Int,

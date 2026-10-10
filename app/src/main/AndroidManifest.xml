@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:name=".NoorApplication"
+        android:name=".RafiqApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -41,15 +41,31 @@
             </intent-filter>
         </activity>
 
-        <!-- Receiver for smart prayer and adhkar notifications with exported=false for OWASP M1 protection -->
+        <!-- System receiver for device boot and time changes, protected by RECEIVE_BOOT_COMPLETED -->
+        <receiver
+            android:name=".notifications.BootReceiver"
+            android:permission="android.permission.RECEIVE_BOOT_COMPLETED"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIME_CHANGED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Internal receiver for prayer alarms and stop azan action - SECURE (NEVER EXPORTED) -->
         <receiver
             android:name=".notifications.PrayerNotificationReceiver"
             android:exported="false">
             <intent-filter>
+                <action android:name="com.rafiqalmuslim.ACTION_PRAYER_NOTIFICATION" />
+                <action android:name="com.rafiqalmuslim.ACTION_STOP_AZAN" />
+                <action android:name="com.rafiqalmuslim.ACTION_ADHKAR_NOTIFICATION" />
                 <action android:name="com.example.ACTION_PRAYER_NOTIFICATION" />
                 <action android:name="com.example.ACTION_STOP_AZAN" />
                 <action android:name="com.example.ACTION_ADHKAR_NOTIFICATION" />
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 

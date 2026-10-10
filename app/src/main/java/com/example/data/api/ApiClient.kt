@@ -11,7 +11,6 @@ import java.util.concurrent.TimeUnit
 object ApiClient {
 
     private const val BASE_URL = "https://api.aladhan.com/"
-    private const val QURAN_BASE_URL = "https://api.alquran.cloud/"
 
     private val moshi: Moshi by lazy {
         Moshi.Builder()
@@ -40,19 +39,7 @@ object ApiClient {
             .build()
     }
 
-    private val quranRetrofit: Retrofit by lazy {
-        Retrofit.Builder()
-            .baseUrl(QURAN_BASE_URL)
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-    }
-
     val aladhanApi: AladhanApiService by lazy {
         retrofit.create(AladhanApiService::class.java)
-    }
-
-    val quranApi: QuranApiService by lazy {
-        quranRetrofit.create(QuranApiService::class.java)
     }
 }

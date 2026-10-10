@@ -278,4 +278,51 @@ class ExampleUnitTest {
         assertEquals("الجزء الأول", com.example.data.repository.QuranBuiltinData.getJuzName(1))
         assertEquals("الجزء الثلاثون", com.example.data.repository.QuranBuiltinData.getJuzName(30))
     }
+
+    @Test
+    fun hijriCalendar_adjustmentDecoupledFromGregorianDate() {
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.OCTOBER, 1)
+        }
+
+        val baseHijri = HijriCalendarHelper.getHijriDate(cal, adjustmentDays = 0)
+        val plusOneHijri = HijriCalendarHelper.getHijriDate(cal, adjustmentDays = 1)
+        val minusOneHijri = HijriCalendarHelper.getHijriDate(cal, adjustmentDays = -1)
+
+        // Gregorian date string and weekday MUST remain completely unchanged regardless of adjustmentDays
+        assertEquals(baseHijri.gregorianFormatted, plusOneHijri.gregorianFormatted)
+        assertEquals(baseHijri.gregorianFormatted, minusOneHijri.gregorianFormatted)
+        assertEquals(baseHijri.dayOfWeekAr, plusOneHijri.dayOfWeekAr)
+        assertEquals(baseHijri.dayOfWeekAr, minusOneHijri.dayOfWeekAr)
+
+        // Hijri day must change based on adjustment
+        assertNotEquals(baseHijri.day, plusOneHijri.day)
+        assertNotEquals(baseHijri.day, minusOneHijri.day)
+    }
+
+    @Test
+    fun hijriCalendar_monthGridCalculatesCorrectly() {
+        val grid = HijriCalendarHelper.getHijriMonthGrid(hYear = 1448, hMonth = 9) // Ramadan 1448
+        assertEquals(1448, grid.hijriYear)
+        assertEquals(9, grid.hijriMonth)
+        assertEquals("رَمَضَان", grid.hijriMonthNameAr)
+        assertTrue(grid.daysCount in 29..30)
+        assertEquals(grid.daysCount, grid.days.size)
+        assertTrue(grid.startDayOfWeekIndex in 0..6)
+
+        // Day 1 of Ramadan must have an Islamic occasion
+        val day1 = grid.days.first()
+        assertEquals(1, day1.hijriDay)
+        assertEquals("غُرّة شهر رمضان المبارك", day1.occasion)
+
+        // Check White days (13, 14, 15)
+        val day13 = grid.days[12]
+        val day14 = grid.days[13]
+        val day15 = grid.days[14]
+        assertTrue(day13.isWhiteDay)
+        assertTrue(day14.isWhiteDay)
+        assertTrue(day15.isWhiteDay)
+    }
 }
+
+

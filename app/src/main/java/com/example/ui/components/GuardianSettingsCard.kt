@@ -98,6 +98,9 @@ fun GuardianSettingsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -115,7 +118,7 @@ fun GuardianSettingsCard(
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "الحارس الرقمي وفلتر الشتائم",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -181,8 +184,10 @@ fun GuardianSettingsCard(
                                     Text(
                                         text = "1. خدمة إمكانية الوصول (Accessibility)",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     TextButton(
                                         onClick = {
                                             context.startActivity(GuardianManager.createAccessibilitySettingsIntent())
@@ -259,8 +264,10 @@ fun GuardianSettingsCard(
                                 Text(
                                     text = "2. إذن الظهور فوق التطبيقات (Overlay)",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
                                 TextButton(
                                     onClick = {
                                         context.startActivity(GuardianManager.createOverlaySettingsIntent(context))
@@ -314,7 +321,7 @@ fun GuardianSettingsCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "تشغيل الحارس وفلتر الشتائم",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
@@ -325,6 +332,7 @@ fun GuardianSettingsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = isGuardianActive,
                         onCheckedChange = {
@@ -341,7 +349,7 @@ fun GuardianSettingsCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "مسح وتفريغ النص تلقائياً",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
@@ -352,6 +360,7 @@ fun GuardianSettingsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = isAutoEraseActive,
                         onCheckedChange = {
@@ -368,7 +377,7 @@ fun GuardianSettingsCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "إغلاق الصفحة عند البحث غير اللائق",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
@@ -379,6 +388,7 @@ fun GuardianSettingsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = isClosePageActive,
                         onCheckedChange = {
@@ -395,7 +405,7 @@ fun GuardianSettingsCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "الاهتزاز والتنبيه اللمسي",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
@@ -406,6 +416,7 @@ fun GuardianSettingsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Spacer(modifier = Modifier.width(12.dp))
                     Switch(
                         checked = isVibrationActive,
                         onCheckedChange = {
@@ -454,6 +465,7 @@ fun GuardianSettingsCard(
                     if (customWords.isNotEmpty()) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(start = 2.dp, end = 28.dp),
                             modifier = Modifier.padding(top = 4.dp)
                         ) {
                             items(customWords.toList().size) { idx ->

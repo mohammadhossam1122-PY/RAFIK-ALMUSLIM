@@ -12,6 +12,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.PrayerTimesData
 import com.example.data.repository.PrayerTimesRepository
+import com.example.notifications.SmartNotificationManager
 import com.example.service.CalculationMethod
 import com.example.service.CityPreset
 import com.example.service.PrayerTimesCalculator
@@ -50,7 +51,7 @@ class PrayerTimesViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
     companion object {
-        const val PREFS_LOCATION = "noor_prayer_location_prefs"
+        const val PREFS_LOCATION = "rafiq_prayer_location_prefs"
         const val KEY_LAT = "saved_latitude"
         const val KEY_LNG = "saved_longitude"
         const val KEY_LOCATION_NAME = "saved_location_name"
@@ -72,7 +73,21 @@ class PrayerTimesViewModel @JvmOverloads constructor(
     private var countdownJob: Job? = null
 
     init {
+        val oldPrefs = application.getSharedPreferences("noor_prayer_location_prefs", Context.MODE_PRIVATE)
         val prefs = application.getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
+        if (oldPrefs.all.isNotEmpty() && prefs.all.isEmpty()) {
+            val editor = prefs.edit()
+            oldPrefs.all.forEach { (k, v) ->
+                when (v) {
+                    is Float -> editor.putFloat(k, v)
+                    is String -> editor.putString(k, v)
+                    is Boolean -> editor.putBoolean(k, v)
+                    is Int -> editor.putInt(k, v)
+                    is Long -> editor.putLong(k, v)
+                }
+            }
+            editor.apply()
+        }
         val savedLat = if (prefs.contains(KEY_LAT)) prefs.getFloat(KEY_LAT, 21.4225f).toDouble() else null
         val savedLng = if (prefs.contains(KEY_LNG)) prefs.getFloat(KEY_LNG, 39.8262f).toDouble() else null
         val savedName = prefs.getString(KEY_LOCATION_NAME, null)
@@ -145,6 +160,16 @@ class PrayerTimesViewModel @JvmOverloads constructor(
                         statusMessage = if (data.isOffline) "وضع عدم الاتصال (حساب محلي)" else "تم تحديث مواقيت الصلاة بنجاح"
                     )
                 }
+                try {
+                    SmartNotificationManager.scheduleAllPrayers(
+                        context = getApplication(),
+                        fajr = data.fajr,
+                        dhuhr = data.dhuhr,
+                        asr = data.asr,
+                        maghrib = data.maghrib,
+                        isha = data.isha
+                    )
+                } catch (_: Exception) {}
             }.onFailure { exception ->
                 _uiState.update {
                     it.copy(
@@ -195,7 +220,9 @@ class PrayerTimesViewModel @JvmOverloads constructor(
                         var resolvedName = "موقعي الحالي"
 
                         try {
-                            val geocoder = Geocoder(context, Locale("ar"))
+                            val geocoder = Geocoder(context, Locale.forLanguageTag("ar"))
+                            // Synchronous API deprecated in API 33; acceptable here as it runs on
+                            // the GPS success callback thread and the result set is small (maxResults=1).
                             @Suppress("DEPRECATION")
                             val addresses = geocoder.getFromLocation(lat, lng, 1)
                             if (!addresses.isNullOrEmpty()) {
@@ -321,6 +348,35 @@ class PrayerTimesViewModel @JvmOverloads constructor(
     }
 
     /**
+     * Directly apply and persist GPS coordinates and location name.
+     */
+    fun applyGpsLocation(lat: Double, lng: Double, locationName: String? = null) {
+        val name = locationName ?: "موقعي الحالي"
+        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putFloat(KEY_LAT, lat.toFloat())
+            .putFloat(KEY_LNG, lng.toFloat())
+            .putString(KEY_LOCATION_NAME, name)
+            .putBoolean(KEY_IS_GPS, true)
+            .apply()
+
+        _uiState.update {
+            it.copy(
+                isGpsLocation = true,
+                gpsLocationName = name,
+                currentLatitude = lat,
+                currentLongitude = lng
+            )
+        }
+        loadPrayerTimes(
+            lat = lat,
+            lng = lng,
+            locationName = name,
+            method = _uiState.value.calculationMethod
+        )
+    }
+
+    /**
      * Change calculation method and refresh prayer times.
      */
     fun setCalculationMethod(method: CalculationMethod) {
@@ -336,6 +392,50 @@ class PrayerTimesViewModel @JvmOverloads constructor(
             } else {
                 _uiState.value.currentCity.nameAr
             },
+            method = method
+        )
+    }
+
+    /**
+     * Apply location and calculation method atomically from onboarding or settings.
+     */
+    fun applyOnboardingSettings(
+        city: CityPreset?,
+        isGps: Boolean,
+        gpsLat: Double?,
+        gpsLng: Double?,
+        gpsName: String?,
+        method: CalculationMethod
+    ) {
+        val finalName = if (isGps) (gpsName ?: "موقعي الحالي") else (city?.nameAr ?: _uiState.value.currentCity.nameAr)
+        val finalLat = if (isGps) (gpsLat ?: _uiState.value.currentLatitude) else (city?.latitude ?: _uiState.value.currentCity.latitude)
+        val finalLng = if (isGps) (gpsLng ?: _uiState.value.currentLongitude) else (city?.longitude ?: _uiState.value.currentCity.longitude)
+        val matchingCity = if (!isGps && city != null) city else (PrayerTimesCalculator.POPULAR_CITIES.firstOrNull { it.nameAr == finalName } ?: _uiState.value.currentCity)
+
+        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putFloat(KEY_LAT, finalLat.toFloat())
+            .putFloat(KEY_LNG, finalLng.toFloat())
+            .putString(KEY_LOCATION_NAME, finalName)
+            .putBoolean(KEY_IS_GPS, isGps)
+            .putString(KEY_METHOD, method.name)
+            .apply()
+
+        _uiState.update {
+            it.copy(
+                currentCity = matchingCity,
+                isGpsLocation = isGps,
+                gpsLocationName = if (isGps) finalName else null,
+                calculationMethod = method,
+                currentLatitude = finalLat,
+                currentLongitude = finalLng
+            )
+        }
+
+        loadPrayerTimes(
+            lat = finalLat,
+            lng = finalLng,
+            locationName = finalName,
             method = method
         )
     }

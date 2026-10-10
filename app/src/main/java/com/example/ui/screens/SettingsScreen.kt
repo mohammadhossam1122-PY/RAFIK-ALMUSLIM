@@ -1,44 +1,56 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import com.example.service.CalculationMethod
-import com.example.ui.NoorUiState
-import com.example.ui.NoorViewModel
+import com.example.service.PrayerTimesCalculator
+import com.example.ui.RafiqUiState
+import com.example.ui.RafiqViewModel
 import com.example.ui.components.AzanAudioExperienceCard
+import com.example.ui.components.CustomThemeStudioBottomSheet
+import com.example.ui.components.GuardianSettingsCard
 import com.example.ui.components.HijriDateRow
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.IslamicGold
 
-import androidx.compose.foundation.lazy.items
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    uiState: NoorUiState,
-    viewModel: NoorViewModel,
+    uiState: RafiqUiState,
+    viewModel: RafiqViewModel,
+    prayerTimesViewModel: com.example.ui.PrayerTimesViewModel? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -61,6 +73,7 @@ fun SettingsScreen(
 
     var showMethodDialog by remember { mutableStateOf(false) }
     var showCityDialog by remember { mutableStateOf(false) }
+    var showCustomThemeStudio by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -69,15 +82,17 @@ fun SettingsScreen(
         val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fineGranted || coarseGranted) {
             viewModel.fetchPrayerTimesByGps(context)
+            prayerTimesViewModel?.fetchPrayerTimesByGps(context)
         }
     }
 
+    // City Selection Dialog
     if (showCityDialog) {
         AlertDialog(
             onDismissRequest = { showCityDialog = false },
             title = {
                 Text(
-                    text = "اختيار المدينة",
+                    text = "اختيار المدينة لمواقيت الصلاة",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             },
@@ -88,17 +103,22 @@ fun SettingsScreen(
                         .heightIn(max = 350.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    items(com.example.service.PrayerTimesCalculator.POPULAR_CITIES) { city ->
+                    items(PrayerTimesCalculator.POPULAR_CITIES) { city ->
                         val isSelected = city.nameAr == uiState.cityName
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    else Color.Transparent
+                                )
                                 .clickable {
                                     viewModel.selectCity(city)
+                                    prayerTimesViewModel?.selectCity(city)
                                     showCityDialog = false
                                 }
-                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                                .padding(vertical = 12.dp, horizontal = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -110,7 +130,12 @@ fun SettingsScreen(
                                 )
                             )
                             if (isSelected) {
-                                Icon(Icons.Filled.Check, contentDescription = null, tint = IslamicGold, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = IslamicGold,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -124,6 +149,7 @@ fun SettingsScreen(
         )
     }
 
+    // Calculation Method Dialog
     if (showMethodDialog) {
         AlertDialog(
             onDismissRequest = { showMethodDialog = false },
@@ -134,18 +160,22 @@ fun SettingsScreen(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CalculationMethod.entries.forEach { method ->
                         val isSelected = method == uiState.calculationMethod
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    else Color.Transparent
+                                )
                                 .clickable {
                                     viewModel.setCalculationMethod(method)
                                     showMethodDialog = false
                                 }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                                .padding(vertical = 10.dp, horizontal = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(
@@ -178,14 +208,90 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // --- 0. Brand Header Card ---
+        item {
+            Card(
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                            )
+                        )
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
+                            .border(1.5.dp, IslamicGold.copy(alpha = 0.6f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = IslamicGold,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "رفيق المسلم",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = IslamicGold.copy(alpha = 0.2f)
+                            ) {
+                                Text(
+                                    text = "v2.5",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = IslamicGold
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "تطبيق إسلامي شامل • يعمل 100% بدون إنترنت وبخصوصية تامة",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+
         // --- 1. Notification Permission Warning (if needed) ---
         if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             item {
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -227,52 +333,41 @@ fun SettingsScreen(
             }
         }
 
-        // --- App Theme / Appearance Section ---
+        // --- Section Title: App Theme & Appearance ---
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Palette,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "مظهر وسمت التطبيق",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        // --- App Theme / Appearance Section Card ---
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = when (uiState.themeMode) {
-                                    AppThemeMode.SYSTEM -> Icons.Filled.SettingsBrightness
-                                    AppThemeMode.LIGHT -> Icons.Filled.LightMode
-                                    AppThemeMode.DARK -> Icons.Filled.DarkMode
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "مظهر التطبيق",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = "التحكم في الوضع الليلي أو النهاري أو كالهاتف",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
                     // 3-way Segmented Selector
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -305,132 +400,173 @@ fun SettingsScreen(
                             onClick = { viewModel.setThemeMode(AppThemeMode.SYSTEM) }
                         )
                     }
-                }
-            }
-        }
 
-        // --- Guardian & Content Filter Section ---
-        item {
-            com.example.ui.components.GuardianSettingsCard()
-        }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-        // --- 2. Smart Notification Settings Section ---
-        item {
-            Text(
-                text = "نظام التنبيهات والأذان",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            )
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = "تنبيهات الصلوات الخمس",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-
-                    SettingsToggleRow("صلاة الفجر", uiState.settings.fajrAlert) {
-                        viewModel.togglePrayerAlert("FAJR", it)
-                    }
-                    SettingsToggleRow("صلاة الظهر", uiState.settings.dhuhrAlert) {
-                        viewModel.togglePrayerAlert("DHUHR", it)
-                    }
-                    SettingsToggleRow("صلاة العصر", uiState.settings.asrAlert) {
-                        viewModel.togglePrayerAlert("ASR", it)
-                    }
-                    SettingsToggleRow("صلاة المغرب", uiState.settings.maghribAlert) {
-                        viewModel.togglePrayerAlert("MAGHRIB", it)
-                    }
-                    SettingsToggleRow("صلاة العشاء", uiState.settings.ishaAlert) {
-                        viewModel.togglePrayerAlert("ISHA", it)
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                    Text(
-                        text = "تذكير الأذكار اليومية",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-
-                    SettingsToggleRow("أذكار الصباح (6:00 ص)", uiState.settings.morningAdhkarAlert) {
-                        viewModel.togglePrayerAlert("MORNING_ADHKAR", it)
-                    }
-                    SettingsToggleRow("أذكار المساء (5:30 م)", uiState.settings.eveningAdhkarAlert) {
-                        viewModel.togglePrayerAlert("EVENING_ADHKAR", it)
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Instant Test Notification Buttons
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Prominent Custom Theme Studio Banner
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.5.dp, IslamicGold.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                viewModel.setThemePreset(AppThemePreset.CUSTOM)
+                                showCustomThemeStudio = true
+                            }
                     ) {
-                        FilledTonalButton(
-                            onClick = { viewModel.sendTestNotification(isPrayer = true) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Notifications,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("تجربة إشعار الأذان", fontSize = 12.sp)
-                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(uiState.customPrimaryColorLong))
+                                        .border(2.dp, Color(uiState.customAccentColorLong), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ColorLens,
+                                        contentDescription = null,
+                                        tint = Color(uiState.customAccentColorLong),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
 
-                        FilledTonalButton(
-                            onClick = { viewModel.sendTestNotification(isPrayer = false) },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("تجربة إشعار الأذكار", fontSize = 12.sp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "استوديو الثيمات المخصص",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "صمم ألوان ثيمك الخاص: اللون الأساسي، التوهج الذهبي، ونمط الخلفية",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    viewModel.setThemePreset(AppThemePreset.CUSTOM)
+                                    showCustomThemeStudio = true
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "فتح استوديو التخصيص والألوان",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "الأنماط الإسلامية الجاهزة:",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppThemePreset.entries.filter { it != AppThemePreset.CUSTOM }.forEach { preset ->
+                            val isSelected = preset == uiState.themePreset
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { viewModel.setThemePreset(preset) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(preset.previewColor)
+                                            .border(2.dp, preset.accentColor, CircleShape)
+                                    )
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = preset.titleAr,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        )
+                                        Text(
+                                            text = preset.subtitleAr,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { viewModel.setThemePreset(preset) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // --- Azan Listening & Muezzin Selection Card ---
+        // --- Section Title: Prayer Times & Location ---
         item {
-            AzanAudioExperienceCard()
-        }
-
-        // --- 3. Calculation & Location Settings ---
-        item {
-            Text(
-                text = "إعدادات الحساب والموقع",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.LocationOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "الموقع وحساب المواقيت",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
-            )
+            }
         }
 
+        // --- Location & Calculation Card ---
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     // Calculation Method Selector
                     Row(
@@ -460,27 +596,36 @@ fun SettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
                     // Current Location Info
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "المدينة المحددة حالياً",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = uiState.cityName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "المدينة المحددة حالياً",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = uiState.cityName,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             FilledTonalButton(
                                 onClick = {
                                     locationPermissionLauncher.launch(
@@ -490,28 +635,27 @@ fun SettingsScreen(
                                         )
                                     )
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("GPS", fontSize = 11.sp)
+                                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تحديد تلقائي (GPS)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
+
                             FilledTonalButton(
                                 onClick = { showCityDialog = true },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier.height(34.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Filled.LocationCity, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("تغيير", fontSize = 11.sp)
+                                Icon(Icons.Filled.LocationCity, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تغيير المدينة", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
                     // Hijri Calendar Adjustment
                     Row(
@@ -519,7 +663,10 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "تعديل التقويم الهجري",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
@@ -536,10 +683,10 @@ fun SettingsScreen(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(onClick = { viewModel.adjustHijri(-1) }) {
+                            FilledTonalIconButton(onClick = { viewModel.adjustHijri(-1) }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "إنقاص يوم")
                             }
-                            IconButton(onClick = { viewModel.adjustHijri(1) }) {
+                            FilledTonalIconButton(onClick = { viewModel.adjustHijri(1) }) {
                                 Icon(Icons.Filled.Add, contentDescription = "زيادة يوم")
                             }
                         }
@@ -548,77 +695,237 @@ fun SettingsScreen(
             }
         }
 
-        // --- 4. App Preferences & Accessibility ---
+        // --- Section Title: Adhan & Notifications ---
         item {
-            Text(
-                text = "التفضيلات وسهولة الاستخدام",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Notifications,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "نظام التنبيهات والأذان",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )
-            )
+            }
         }
 
+        // --- Prayer Alert Toggles Card ---
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SettingsToggleRow("الاهتزاز والتفاعل اللمسي", uiState.isVibrationEnabled) {
-                        viewModel.toggleVibration()
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "تنبيهات الصلوات الخمس",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+
+                    SettingsToggleRow("صلاة الفجر", uiState.settings.fajrAlert) {
+                        viewModel.togglePrayerAlert("FAJR", it)
+                    }
+                    SettingsToggleRow("صلاة الظهر", uiState.settings.dhuhrAlert) {
+                        viewModel.togglePrayerAlert("DHUHR", it)
+                    }
+                    SettingsToggleRow("صلاة العصر", uiState.settings.asrAlert) {
+                        viewModel.togglePrayerAlert("ASR", it)
+                    }
+                    SettingsToggleRow("صلاة المغرب", uiState.settings.maghribAlert) {
+                        viewModel.togglePrayerAlert("MAGHRIB", it)
+                    }
+                    SettingsToggleRow("صلاة العشاء", uiState.settings.ishaAlert) {
+                        viewModel.togglePrayerAlert("ISHA", it)
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                    Row(
+                    Text(
+                        text = "تذكير الأذكار اليومية",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+
+                    SettingsToggleRow("أذكار الصباح (6:00 ص)", uiState.settings.morningAdhkarAlert) {
+                        viewModel.togglePrayerAlert("MORNING_ADHKAR", it)
+                    }
+                    SettingsToggleRow("أذكار المساء (5:30 م)", uiState.settings.eveningAdhkarAlert) {
+                        viewModel.togglePrayerAlert("EVENING_ADHKAR", it)
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    // Instant Test Notification Buttons
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "حجم خط الأذكار والمصحف",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                text = when (uiState.fontScale) {
-                                    1.0f -> "عادي (100%)"
-                                    1.2f -> "كبير (120%)"
-                                    1.4f -> "كبير جداً (140%)"
-                                    else -> "افتراضي"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        FilledTonalButton(
-                            onClick = { viewModel.cycleFontScale() },
+                        OutlinedButton(
+                            onClick = { viewModel.sendTestNotification(isPrayer = true) },
+                            modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text("تغيير الخط")
+                            Icon(
+                                imageVector = Icons.Filled.Notifications,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("تجربة إشعار الأذان المكتوب والصوتي", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        OutlinedButton(
+                            onClick = { viewModel.sendTestNotification(isPrayer = false) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("تجربة إشعار الأذكار اليومية", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
         }
 
-        // --- 5. About the App ---
+        // --- Azan Audio Experience & Muezzin Selector Card ---
+        item {
+            AzanAudioExperienceCard()
+        }
+
+        // --- Guardian & Content Filter Section ---
+        item {
+            GuardianSettingsCard()
+        }
+
+        // --- Section Title: Preferences & Display ---
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "التفضيلات وسهولة القراءة",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
+        // --- App Preferences & Accessibility Card ---
         item {
             Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                ),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    SettingsToggleRow("الاهتزاز والتفاعل اللمسي (Haptics)", uiState.isVibrationEnabled) {
+                        viewModel.toggleVibration()
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "حجم خط الأذكار والمصحف الشريف",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val scales = listOf(
+                                1.0f to "عادي (100%)",
+                                1.2f to "كبير (120%)",
+                                1.4f to "كبير جداً (140%)"
+                            )
+                            scales.forEach { (scale, label) ->
+                                val isSelected = uiState.fontScale == scale
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.setFontScale(scale) },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                            ),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            textAlign = TextAlign.Center
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    // Live typography sample
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "﴿ بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ ﴾",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = (18 * uiState.fontScale).sp
+                            ),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // --- About the App & Share ---
+        item {
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -632,18 +939,53 @@ fun SettingsScreen(
                         text = "مصحف المدينة المنورة برواية حفص عن عاصم • حصن المسلم كاملاً (132 باباً) • مواقيت الصلاة الدقيقة • المسبحة الذكية",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "يعمل 100% بدون إنترنت (Offline)",
+                        text = "يعمل 100% بدون إنترنت • بدون إعلانات • صدقة جارية",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.Bold,
                             color = IslamicGold
                         )
                     )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            val shareIntent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "أنصحك بتجربة تطبيق «رفيق المسلم» للقرآن الكريم، الأذكار، ومواقيت الصلاة الدقيقة بدون إنترنت!"
+                                )
+                                type = "text/plain"
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "مشاركة تطبيق رفيق المسلم"))
+                        },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(imageVector = Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("مشاركة التطبيق مع الأهل والأصدقاء", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
+    }
+
+    if (showCustomThemeStudio) {
+        val customThemeSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        CustomThemeStudioBottomSheet(
+            initialPrimaryLong = uiState.customPrimaryColorLong,
+            initialAccentLong = uiState.customAccentColorLong,
+            initialBgModeId = uiState.customBgModeId,
+            onSaveTheme = { primaryLong, accentLong, bgModeId ->
+                viewModel.setCustomTheme(primaryLong, accentLong, bgModeId)
+            },
+            onDismiss = { showCustomThemeStudio = false },
+            sheetState = customThemeSheetState
+        )
     }
 }
 
@@ -656,15 +998,18 @@ fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
             .clickable { onCheckedChange(!isChecked) }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 6.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyMedium
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
         )
+        Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = isChecked,
             onCheckedChange = onCheckedChange,
@@ -692,9 +1037,9 @@ private fun ThemeSelectionTab(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
         border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null
     ) {

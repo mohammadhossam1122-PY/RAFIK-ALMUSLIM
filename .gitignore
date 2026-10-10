@@ -1,23 +1,44 @@
-*.iml
-.gradle
-.kotlin
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
+# Built binaries & packages
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Gradle build output & caches
+.gradle/
+.kotlin/
+build/
+app/build/
 /build
 /captures
 .externalNativeBuild
 .cxx
-local.properties
-.env
-debug.keystore
-.tools/
-*.py
-*.log
-app-debug.apk
 
+# IDE & OS files
+*.iml
+.idea/
+.DS_Store
+/local.properties
+local.properties
+.vscode/
+
+# Signing keys & secrets
+*.jks
+*.keystore
+debug.keystore
+.env
+.env.*
+
+# Temporary / Scratch & development files
+*.log
+*.py
+*.tmp
+scratch/
+prototype_assets/
+app/prototype_assets/
+.tools/
+landing_page/downloads/*.apk
+
+# Reports
+build/reports/
+app/build/reports/

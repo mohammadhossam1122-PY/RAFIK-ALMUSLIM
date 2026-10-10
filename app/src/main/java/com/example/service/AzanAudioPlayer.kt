@@ -3,6 +3,7 @@ package com.example.service
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.PowerManager
 import android.util.Log
 import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,6 +45,12 @@ enum class AzanSound(
         titleAr = "أذان بصوت عبد الباسط عبد الصمد",
         muezzinAr = "فضيلة الشيخ عبد الباسط عبد الصمد",
         rawResId = R.raw.adhan_abdulbasit
+    ),
+    NAFEES(
+        id = "NAFEES",
+        titleAr = "أذان بصوت أحمد النفيس",
+        muezzinAr = "الشيخ أحمد النفيس",
+        rawResId = R.raw.adhan_nafees
     );
 
     companion object {
@@ -57,13 +64,15 @@ enum class AzanSound(
  * Service to manage authentic Azan audio playback directly from bundled high-fidelity MP3s
  * with user preference selection for prayer notification alerts.
  */
+
 object AzanAudioPlayer {
 
     private const val TAG = "AzanAudioPlayer"
-    private const val PREFS_NAME = "noor_azan_prefs"
+    private const val PREFS_NAME = "rafiq_azan_prefs"
     private const val KEY_SELECTED_AZAN = "selected_azan_sound"
 
     private var mediaPlayer: MediaPlayer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
@@ -71,7 +80,12 @@ object AzanAudioPlayer {
     val activeSound: StateFlow<AzanSound?> = _activeSound.asStateFlow()
 
     fun getSelectedAzanSound(context: Context): AzanSound {
+        val oldPrefs = context.getSharedPreferences("noor_azan_prefs", Context.MODE_PRIVATE)
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (oldPrefs.contains(KEY_SELECTED_AZAN) && !prefs.contains(KEY_SELECTED_AZAN)) {
+            val oldVal = oldPrefs.getString(KEY_SELECTED_AZAN, AzanSound.MAKKAH.id)
+            prefs.edit().putString(KEY_SELECTED_AZAN, oldVal).apply()
+        }
         val id = prefs.getString(KEY_SELECTED_AZAN, AzanSound.MAKKAH.id)
         return AzanSound.fromId(id)
     }
@@ -89,8 +103,14 @@ object AzanAudioPlayer {
         stopAzan()
 
         try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rafiq:AzanWakeLock")?.apply {
+                acquire(5 * 60 * 1000L) // 5 minutes max
+            }
+
             val afd = context.resources.openRawResourceFd(sound.rawResId)
             val player = MediaPlayer().apply {
+                setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -102,6 +122,7 @@ object AzanAudioPlayer {
                 setOnCompletionListener {
                     _isPlaying.value = false
                     _activeSound.value = null
+                    releaseWakeLock()
                     onComplete?.invoke()
                     release()
                     mediaPlayer = null
@@ -110,6 +131,7 @@ object AzanAudioPlayer {
                     Log.e(TAG, "MediaPlayer error: what=$what, extra=$extra")
                     _isPlaying.value = false
                     _activeSound.value = null
+                    releaseWakeLock()
                     false
                 }
                 prepare()
@@ -122,6 +144,7 @@ object AzanAudioPlayer {
             Log.e(TAG, "Error playing azan audio: ${e.message}", e)
             _isPlaying.value = false
             _activeSound.value = null
+            releaseWakeLock()
         }
     }
 
@@ -139,6 +162,16 @@ object AzanAudioPlayer {
             mediaPlayer = null
             _isPlaying.value = false
             _activeSound.value = null
+            releaseWakeLock()
         }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {}
+        wakeLock = null
     }
 }

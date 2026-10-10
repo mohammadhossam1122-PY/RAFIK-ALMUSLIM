@@ -5,7 +5,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
 }
 
@@ -14,7 +13,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.noorislamic.zqkmvt"
+    applicationId = "com.rafiqalmuslim.app"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -25,35 +24,33 @@ android {
 
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
-    }
-    val debugKeystore = file("${rootDir}/debug.keystore")
-    if (debugKeystore.exists()) {
-      create("debugConfig") {
-        storeFile = debugKeystore
-        storePassword = "android"
-        keyAlias = "androiddebugkey"
-        keyPassword = "android"
+      val keystorePath = System.getenv("RAFIQ_KEYSTORE_PATH") ?: System.getenv("KEYSTORE_PATH")
+      val keyStorePassword = System.getenv("RAFIQ_KEYSTORE_PASSWORD") ?: System.getenv("STORE_PASSWORD")
+      val keyAliasName = System.getenv("RAFIQ_KEY_ALIAS") ?: System.getenv("KEY_ALIAS")
+      val keyPass = System.getenv("RAFIQ_KEY_PASSWORD") ?: System.getenv("KEY_PASSWORD")
+
+      if (!keystorePath.isNullOrBlank() && !keyStorePassword.isNullOrBlank() && !keyAliasName.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+        storeFile = file(keystorePath)
+        storePassword = keyStorePassword
+        keyAlias = keyAliasName
+        keyPassword = keyPass
       }
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
+      enableV4Signing = true
     }
   }
 
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      val debugConfig = signingConfigs.findByName("debugConfig")
-      if (debugConfig != null) {
-        signingConfig = debugConfig
-      }
+      // Default debug signing
     }
   }
   compileOptions {
@@ -71,13 +68,6 @@ android {
   }
 }
 
-// Configure the Secrets Gradle Plugin to use .env and .env.example files
-// to match the convention used in Web projects.
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-  ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
@@ -108,7 +98,7 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
-  implementation(libs.firebase.ai)
+
   // Uncomment to use Firestore:
   // implementation(libs.firebase.firestore)
 
@@ -145,4 +135,10 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+}
+
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+  compilerOptions {
+    freeCompilerArgs.add("-Xannotation-default-target=param-property")
+  }
 }

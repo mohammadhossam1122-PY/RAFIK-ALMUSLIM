@@ -14,7 +14,7 @@ import com.example.ui.components.AzanAudioExperienceCard
 import com.example.ui.components.GuardianSettingsCard
 import com.example.ui.components.KhatmaTrackerCard
 import com.example.ui.components.QiblaCompassCard
-import com.example.ui.theme.NoorTheme
+import com.example.ui.theme.RafiqTheme
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Rule
@@ -34,7 +34,7 @@ class CaptureAppVisualsTest {
     @Test
     fun capture_01_KhatmaTracker() {
         composeTestRule.setContent {
-            NoorTheme {
+            RafiqTheme {
                 Surface(modifier = Modifier.padding(16.dp)) {
                     KhatmaTrackerCard(onNavigateToPage = {})
                 }
@@ -46,7 +46,7 @@ class CaptureAppVisualsTest {
     @Test
     fun capture_02_QiblaCompass() {
         composeTestRule.setContent {
-            NoorTheme {
+            RafiqTheme {
                 Surface(modifier = Modifier.padding(16.dp)) {
                     QiblaCompassCard(
                         latitude = 24.7136,
@@ -62,7 +62,7 @@ class CaptureAppVisualsTest {
     @Test
     fun capture_03_GuardianSettings() {
         composeTestRule.setContent {
-            NoorTheme {
+            RafiqTheme {
                 Surface(modifier = Modifier.padding(16.dp)) {
                     GuardianSettingsCard()
                 }
@@ -74,7 +74,7 @@ class CaptureAppVisualsTest {
     @Test
     fun capture_04_AzanExperience() {
         composeTestRule.setContent {
-            NoorTheme {
+            RafiqTheme {
                 Surface(modifier = Modifier.padding(16.dp)) {
                     AzanAudioExperienceCard()
                 }
@@ -86,7 +86,7 @@ class CaptureAppVisualsTest {
     @Test
     fun capture_05_QuranPageThree() {
         composeTestRule.setContent {
-            NoorTheme(darkTheme = true) {
+            RafiqTheme(darkTheme = true) {
                 com.example.ui.screens.QuranReaderView(
                     currentPageNumber = 3,
                     useBoldFont = false,
@@ -112,7 +112,7 @@ class CaptureAppVisualsTest {
     @Test
     fun capture_06_QuranPage604() {
         composeTestRule.setContent {
-            NoorTheme(darkTheme = true) {
+            RafiqTheme(darkTheme = true) {
                 com.example.ui.screens.QuranReaderView(
                     currentPageNumber = 604,
                     useBoldFont = false,
