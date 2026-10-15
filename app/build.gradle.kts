@@ -61,7 +61,14 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        it.jvmArgs("-Xmx512m", "-XX:MaxMetaspaceSize=256m", "-XX:+UseSerialGC")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true

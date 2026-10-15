@@ -155,13 +155,24 @@ class GuardianAccessibilityService : AccessibilityService() {
                 category = filterResult.category.titleAr
             )
 
-            // 7. Display floating Islamic reminder popup overlay
-            FloatingReminderOverlay.show(
-                context = this,
-                detectedWord = filterResult.matchedWord,
-                category = filterResult.category,
-                isSearchBlocked = isSearchOrSevere
-            )
+            // 7. Display floating Islamic reminder popup overlay or fallback to instant notification
+            if (GuardianManager.canDrawOverlays(this)) {
+                FloatingReminderOverlay.show(
+                    context = this,
+                    detectedWord = filterResult.matchedWord,
+                    category = filterResult.category,
+                    isSearchBlocked = isSearchOrSevere
+                )
+            } else {
+                // If draw over other apps is not granted, immediately inform user via High-Priority Notification
+                val title = if (isSearchOrSevere) "🛡️ تم حظر محتوى غير لائق" else "🛡️ رفيق المسلم: تنبيه الحارس الذكي"
+                val body = if (isSearchOrSevere) {
+                    "«قُل لِّلْمُؤْمِنِينَ يَغُضُّوا۟ مِنْ أَبْصَٰرِهِمْ» تم حظر البحث ومسحه صيانةً لبصرك ودينك."
+                } else {
+                    "«مَا يَلْفِظُ مِن قَوْلٍ إِلَّا لَدَيْهِ رَقِيبٌ عَتِيدٌ» تم رصد وتصفية لفظ غير لائق."
+                }
+                com.example.notifications.SmartNotificationManager.sendGuardianNotification(this, title, body)
+            }
         }
     }
 
@@ -184,6 +195,7 @@ class GuardianAccessibilityService : AccessibilityService() {
             return false
         }
         val lowerPkg = pkg.lowercase()
+        val lowerText = text.lowercase()
         return lowerPkg.contains("chrome") ||
                 lowerPkg.contains("browser") ||
                 lowerPkg.contains("search") ||
@@ -191,8 +203,17 @@ class GuardianAccessibilityService : AccessibilityService() {
                 lowerPkg.contains("firefox") ||
                 lowerPkg.contains("opera") ||
                 lowerPkg.contains("edge") ||
-                text.contains("http") ||
-                text.contains("www.")
+                lowerPkg.contains("brave") ||
+                lowerPkg.contains("duckduckgo") ||
+                lowerPkg.contains("samsung.android.app.sbrowser") ||
+                lowerPkg.contains("webview") ||
+                lowerPkg.contains("explore") ||
+                lowerText.contains("http://") ||
+                lowerText.contains("https://") ||
+                lowerText.contains("www.") ||
+                lowerText.contains(".com") ||
+                lowerText.contains(".net") ||
+                lowerText.contains(".org")
     }
 
     override fun onInterrupt() {

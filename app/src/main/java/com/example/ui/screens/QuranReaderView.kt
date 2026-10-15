@@ -677,7 +677,7 @@ fun JustifiedQuranLine(
 
             if (count == 1) {
                 val x = (totalWidth - placeables[0].width) / 2
-                placeables[0].place(x, (maxHeight - placeables[0].height) / 2)
+                placeables[0].placeRelative(x, (maxHeight - placeables[0].height) / 2)
                 return@layout
             }
 
@@ -692,7 +692,7 @@ fun JustifiedQuranLine(
 
             // A line should be CENTERED (not stretched) when:
             //   • it is an explicit end-of-surah closing line, OR
-            //   • it has very few words (≤5) and would need huge gaps, OR
+            //   • it has very few words (<=5) and would need huge gaps, OR
             //   • the computed gap exceeds our aesthetics cap
             val shouldCenter = isEndOfSurah ||
                 (count <= 5 && rawNeededGap > maxJustifyGapPx) ||
@@ -707,14 +707,14 @@ fun JustifiedQuranLine(
                 }
                 val groupWidth = totalNaturalWordsWidth + (count - 1) * gapToUse
                 val startX = if (groupWidth >= totalWidth) {
-                    0f  // wider than page (shouldn't happen) → left-align
+                    0f
                 } else {
                     (totalWidth - groupWidth) / 2f  // center the group
                 }
                 var curX = startX
                 for (placeable in placeables) {
                     val y = (maxHeight - placeable.height) / 2
-                    placeable.place(curX.roundToInt(), y)
+                    placeable.placeRelative(curX.roundToInt(), y)
                     curX += placeable.width + gapToUse
                 }
             } else if (rawNeededGap < minGapPx) {
@@ -725,28 +725,31 @@ fun JustifiedQuranLine(
                 val scaledWordsWidth = totalNaturalWordsWidth * scale
                 val actualGap = (totalWidth - scaledWordsWidth) / (count - 1)
 
-                var currentRight = 0f
+                var curX = 0f
                 for (placeable in placeables) {
                     val scaledW = placeable.width * scale
-                    val wordLeft = totalWidth - currentRight - scaledW
                     val y = (maxHeight - placeable.height) / 2
                     val scaleYVal = if (scale < 0.88f) 0.88f else 1.0f
-                    placeable.placeWithLayer(wordLeft.roundToInt(), y) {
+                    placeable.placeRelativeWithLayer(curX.roundToInt(), y) {
                         scaleX = scale
                         scaleY = scaleYVal
                         transformOrigin = TransformOrigin(0f, 0.5f)
                     }
-                    currentRight += scaledW + actualGap
+                    curX += scaledW + actualGap
                 }
             } else {
-                // Happy path: rawNeededGap is in [minGapPx, maxJustifyGapPx]
-                // → full edge-to-edge justification with natural spacing
-                var currentRight = 0f
-                for (placeable in placeables) {
-                    val wordLeft = totalWidth - currentRight - placeable.width
+                // Standard edge-to-edge justification with authentic Arabic RTL reading flow
+                var curX = 0f
+                for (i in 0 until count) {
+                    val placeable = placeables[i]
                     val y = (maxHeight - placeable.height) / 2
-                    placeable.place(wordLeft.roundToInt(), y)
-                    currentRight += placeable.width + rawNeededGap
+                    val posX = if (i == count - 1) {
+                        totalWidth - placeable.width // Anchor final word flush to the trailing boundary
+                    } else {
+                        curX.roundToInt()
+                    }
+                    placeable.placeRelative(posX, y)
+                    curX += placeable.width + rawNeededGap
                 }
             }
         }

@@ -17,6 +17,7 @@ object SmartNotificationManager {
 
     const val CHANNEL_PRAYER_ID = "rafiq_prayer_notifications_channel"
     const val CHANNEL_ADHKAR_ID = "rafiq_adhkar_reminders_channel"
+    const val CHANNEL_GUARDIAN_ID = "rafiq_guardian_alerts_channel"
 
     const val ACTION_PRAYER = "com.rafiqalmuslim.ACTION_PRAYER_NOTIFICATION"
     const val ACTION_ADHKAR = "com.rafiqalmuslim.ACTION_ADHKAR_NOTIFICATION"
@@ -41,9 +42,19 @@ object SmartNotificationManager {
                 enableVibration(true)
             }
 
+            val guardianChannel = NotificationChannel(
+                CHANNEL_GUARDIAN_ID,
+                "الحارس الذكي والتنبيهات الأخلاقية",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "تنبيهات الحارس الذكي لحماية المحتوى ورصد الألفاظ والمواقع"
+                enableVibration(true)
+            }
+
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(prayerChannel)
             manager.createNotificationChannel(adhkarChannel)
+            manager.createNotificationChannel(guardianChannel)
         }
     }
 
@@ -156,6 +167,44 @@ object SmartNotificationManager {
             manager.notify(notificationId, builder.build())
         } catch (_: SecurityException) {
             // Handled when notification permission is not granted yet
+        }
+    }
+
+    const val GUARDIAN_NOTIFICATION_ID = 2001
+
+    /**
+     * Sends an immediate Islamic reminder notification when Guardian detects a violation
+     * but overlay permission is not granted or floating window is suppressed.
+     */
+    fun sendGuardianNotification(
+        context: Context,
+        title: String,
+        body: String
+    ) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            GUARDIAN_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_GUARDIAN_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+
+        try {
+            val manager = NotificationManagerCompat.from(context)
+            manager.notify(GUARDIAN_NOTIFICATION_ID, builder.build())
+        } catch (_: SecurityException) {
         }
     }
 
