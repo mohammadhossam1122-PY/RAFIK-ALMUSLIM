@@ -11,11 +11,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.PrayerTimesData
+import com.example.data.repository.DhikrRepository
 import com.example.data.repository.PrayerTimesRepository
+import com.example.RafiqApplication
 import com.example.notifications.SmartNotificationManager
 import com.example.service.CalculationMethod
 import com.example.service.CityPreset
+import com.example.service.HijriCalendarHelper
+import com.example.service.HijriDate
 import com.example.service.PrayerTimesCalculator
+import com.example.service.QiblaCalculator
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -25,6 +30,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -37,17 +44,22 @@ data class PrayerTimesUiState(
     val prayerTimes: PrayerTimesData? = null,
     val currentCity: CityPreset = PrayerTimesCalculator.POPULAR_CITIES[0],
     val calculationMethod: CalculationMethod = CalculationMethod.UMM_AL_QURA,
+    val hijriDate: HijriDate? = null,
+    val hijriAdjustment: Int = 0,
+    val qiblaAngle: Double = 0.0,
     val isGpsLocation: Boolean = false,
     val gpsLocationName: String? = null,
     val currentLatitude: Double = PrayerTimesCalculator.POPULAR_CITIES[0].latitude,
     val currentLongitude: Double = PrayerTimesCalculator.POPULAR_CITIES[0].longitude,
     val errorMessage: String? = null,
+    val eventMessage: String? = null,
     val statusMessage: String = "متصل بمواقيت الصلاة"
 )
 
 class PrayerTimesViewModel @JvmOverloads constructor(
     application: Application,
-    private val repository: PrayerTimesRepository = PrayerTimesRepository()
+    private val repository: PrayerTimesRepository = PrayerTimesRepository(),
+    private val settingsRepository: DhikrRepository = (application as RafiqApplication).repository
 ) : AndroidViewModel(application) {
 
     companion object {
@@ -57,6 +69,7 @@ class PrayerTimesViewModel @JvmOverloads constructor(
         const val KEY_LOCATION_NAME = "saved_location_name"
         const val KEY_IS_GPS = "saved_is_gps"
         const val KEY_METHOD = "saved_method"
+        private const val KEY_ROOM_MIGRATED = "room_prayer_settings_migrated_v1"
 
         fun provideFactory(application: Application): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
@@ -88,42 +101,91 @@ class PrayerTimesViewModel @JvmOverloads constructor(
             }
             editor.apply()
         }
-        val savedLat = if (prefs.contains(KEY_LAT)) prefs.getFloat(KEY_LAT, 21.4225f).toDouble() else null
-        val savedLng = if (prefs.contains(KEY_LNG)) prefs.getFloat(KEY_LNG, 39.8262f).toDouble() else null
-        val savedName = prefs.getString(KEY_LOCATION_NAME, null)
-        val savedIsGps = prefs.getBoolean(KEY_IS_GPS, false)
-        val savedMethodName = prefs.getString(KEY_METHOD, CalculationMethod.UMM_AL_QURA.name)
-        val method = try {
-            CalculationMethod.valueOf(savedMethodName ?: CalculationMethod.UMM_AL_QURA.name)
-        } catch (_: Exception) {
-            CalculationMethod.UMM_AL_QURA
+        viewModelScope.launch {
+            val roomSettings = settingsRepository.settingsFlow.filterNotNull().first()
+            val hasLegacyConfiguration = prefs.contains(KEY_LAT) || prefs.contains(KEY_LNG) ||
+                prefs.contains(KEY_LOCATION_NAME) || prefs.contains(KEY_METHOD)
+            val settings = if (!prefs.getBoolean(KEY_ROOM_MIGRATED, false) && hasLegacyConfiguration) {
+                val storedMethod = prefs.getString(KEY_METHOD, null)
+                val legacyMethod = CalculationMethod.entries.firstOrNull {
+                    it.name == storedMethod || it.idName == storedMethod
+                } ?: CalculationMethod.fromId(roomSettings.calculationMethod)
+                roomSettings.copy(
+                    cityName = prefs.getString(KEY_LOCATION_NAME, roomSettings.cityName) ?: roomSettings.cityName,
+                    latitude = prefs.getFloat(KEY_LAT, roomSettings.latitude.toFloat()).toDouble(),
+                    longitude = prefs.getFloat(KEY_LNG, roomSettings.longitude.toFloat()).toDouble(),
+                    calculationMethod = legacyMethod.idName
+                ).also { migrated ->
+                    settingsRepository.updatePrayerConfiguration(
+                        cityName = migrated.cityName,
+                        latitude = migrated.latitude,
+                        longitude = migrated.longitude,
+                        calculationMethod = migrated.calculationMethod,
+                        hijriAdjustment = migrated.hijriAdjustment
+                    )
+                }
+            } else {
+                roomSettings
+            }
+
+            prefs.edit().putBoolean(KEY_ROOM_MIGRATED, true).apply()
+            applySettingsToUi(settings, prefs.getBoolean(KEY_IS_GPS, false))
+            loadPrayerTimes(
+                lat = settings.latitude,
+                lng = settings.longitude,
+                locationName = settings.cityName,
+                method = CalculationMethod.fromId(settings.calculationMethod)
+            )
+
+            settingsRepository.settingsFlow.filterNotNull().collect { updatedSettings ->
+                applySettingsToUi(updatedSettings, prefs.getBoolean(KEY_IS_GPS, false))
+            }
         }
+        startCountdownTicker()
+    }
 
-        val lat = savedLat ?: PrayerTimesCalculator.POPULAR_CITIES[0].latitude
-        val lng = savedLng ?: PrayerTimesCalculator.POPULAR_CITIES[0].longitude
-        val name = savedName ?: PrayerTimesCalculator.POPULAR_CITIES[0].nameAr
-
-        val matchingCity = PrayerTimesCalculator.POPULAR_CITIES.firstOrNull { it.nameAr == name }
-            ?: PrayerTimesCalculator.POPULAR_CITIES[0]
-
-        _uiState.update {
-            it.copy(
+    private fun applySettingsToUi(
+        settings: com.example.data.model.PrayerSettingsEntity,
+        isGps: Boolean
+    ) {
+        val method = CalculationMethod.fromId(settings.calculationMethod)
+        val matchingCity = PrayerTimesCalculator.POPULAR_CITIES.firstOrNull { it.nameAr == settings.cityName }
+            ?: _uiState.value.currentCity
+        _uiState.update { state ->
+            state.copy(
                 currentCity = matchingCity,
-                currentLatitude = lat,
-                currentLongitude = lng,
-                isGpsLocation = savedIsGps,
-                gpsLocationName = if (savedIsGps) name else null,
-                calculationMethod = method
+                currentLatitude = settings.latitude,
+                currentLongitude = settings.longitude,
+                calculationMethod = method,
+                hijriAdjustment = settings.hijriAdjustment,
+                hijriDate = HijriCalendarHelper.getHijriDate(Calendar.getInstance(), settings.hijriAdjustment),
+                qiblaAngle = QiblaCalculator.calculateQiblaAngle(settings.latitude, settings.longitude),
+                isGpsLocation = isGps,
+                gpsLocationName = if (isGps) settings.cityName else null
             )
         }
+    }
 
-        loadPrayerTimes(
-            lat = lat,
-            lng = lng,
-            locationName = name,
-            method = method
+    private suspend fun persistPrayerConfiguration(
+        cityName: String,
+        latitude: Double,
+        longitude: Double,
+        isGps: Boolean,
+        method: CalculationMethod = _uiState.value.calculationMethod,
+        hijriAdjustment: Int = _uiState.value.hijriAdjustment
+    ) {
+        settingsRepository.updatePrayerConfiguration(
+            cityName = cityName,
+            latitude = latitude,
+            longitude = longitude,
+            calculationMethod = method.idName,
+            hijriAdjustment = hijriAdjustment
         )
-        startCountdownTicker()
+        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_IS_GPS, isGps)
+            .putBoolean(KEY_ROOM_MIGRATED, true)
+            .apply()
     }
 
     /**
@@ -133,7 +195,8 @@ class PrayerTimesViewModel @JvmOverloads constructor(
         lat: Double,
         lng: Double,
         locationName: String,
-        method: CalculationMethod = _uiState.value.calculationMethod
+        method: CalculationMethod = _uiState.value.calculationMethod,
+        scheduleNotifications: Boolean = true
     ) {
         viewModelScope.launch {
             _uiState.update {
@@ -141,6 +204,8 @@ class PrayerTimesViewModel @JvmOverloads constructor(
                     isLoading = true,
                     currentLatitude = lat,
                     currentLongitude = lng,
+                    qiblaAngle = QiblaCalculator.calculateQiblaAngle(lat, lng),
+                    hijriDate = HijriCalendarHelper.getHijriDate(Calendar.getInstance(), it.hijriAdjustment),
                     errorMessage = null
                 )
             }
@@ -160,16 +225,18 @@ class PrayerTimesViewModel @JvmOverloads constructor(
                         statusMessage = if (data.isOffline) "وضع عدم الاتصال (حساب محلي)" else "تم تحديث مواقيت الصلاة بنجاح"
                     )
                 }
-                try {
-                    SmartNotificationManager.scheduleAllPrayers(
-                        context = getApplication(),
-                        fajr = data.fajr,
-                        dhuhr = data.dhuhr,
-                        asr = data.asr,
-                        maghrib = data.maghrib,
-                        isha = data.isha
-                    )
-                } catch (_: Exception) {}
+                if (scheduleNotifications) {
+                    try {
+                        SmartNotificationManager.scheduleAllPrayers(
+                            context = getApplication(),
+                            fajr = data.fajr,
+                            dhuhr = data.dhuhr,
+                            asr = data.asr,
+                            maghrib = data.maghrib,
+                            isha = data.isha
+                        )
+                    } catch (_: Exception) {}
+                }
             }.onFailure { exception ->
                 _uiState.update {
                     it.copy(
@@ -233,52 +300,45 @@ class PrayerTimesViewModel @JvmOverloads constructor(
                             }
                         } catch (_: Exception) {}
 
-                        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-                        prefs.edit()
-                            .putFloat(KEY_LAT, lat.toFloat())
-                            .putFloat(KEY_LNG, lng.toFloat())
-                            .putString(KEY_LOCATION_NAME, resolvedName)
-                            .putBoolean(KEY_IS_GPS, true)
-                            .apply()
-
-                        _uiState.update {
-                            it.copy(
-                                isLocationLoading = false,
-                                isGpsLocation = true,
-                                gpsLocationName = resolvedName,
-                                currentLatitude = lat,
-                                currentLongitude = lng
-                            )
+                        viewModelScope.launch {
+                            persistPrayerConfiguration(resolvedName, lat, lng, true)
+                            _uiState.update {
+                                it.copy(
+                                    isLocationLoading = false,
+                                    isGpsLocation = true,
+                                    gpsLocationName = resolvedName,
+                                    currentLatitude = lat,
+                                    currentLongitude = lng,
+                                    eventMessage = "تم تحديث الموقع بنجاح: $resolvedName"
+                                )
+                            }
+                            loadPrayerTimes(lat, lng, resolvedName, _uiState.value.calculationMethod)
                         }
-
-                        loadPrayerTimes(
-                            lat = lat,
-                            lng = lng,
-                            locationName = resolvedName,
-                            method = _uiState.value.calculationMethod
-                        )
                     } else {
                         // Fallback to last known location
                         fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
-                            _uiState.update { it.copy(isLocationLoading = false) }
                             if (lastLoc != null) {
-                                val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-                                prefs.edit()
-                                    .putFloat(KEY_LAT, lastLoc.latitude.toFloat())
-                                    .putFloat(KEY_LNG, lastLoc.longitude.toFloat())
-                                    .putString(KEY_LOCATION_NAME, "موقعي الحالي")
-                                    .putBoolean(KEY_IS_GPS, true)
-                                    .apply()
-
-                                loadPrayerTimes(
-                                    lat = lastLoc.latitude,
-                                    lng = lastLoc.longitude,
-                                    locationName = "موقعي الحالي",
-                                    method = _uiState.value.calculationMethod
-                                )
+                                val fallbackName = "موقعي الحالي"
+                                viewModelScope.launch {
+                                    persistPrayerConfiguration(fallbackName, lastLoc.latitude, lastLoc.longitude, true)
+                                    _uiState.update {
+                                        it.copy(
+                                            isLocationLoading = false,
+                                            isGpsLocation = true,
+                                            gpsLocationName = fallbackName,
+                                            currentLatitude = lastLoc.latitude,
+                                            currentLongitude = lastLoc.longitude,
+                                            eventMessage = "تم تحديث الموقع بنجاح: $fallbackName"
+                                        )
+                                    }
+                                    loadPrayerTimes(lastLoc.latitude, lastLoc.longitude, fallbackName, _uiState.value.calculationMethod)
+                                }
                             } else {
                                 _uiState.update {
-                                    it.copy(errorMessage = "تعذر تحديد الموقع الجغرافي، يرجى التأكد من تفعيل الـ GPS")
+                                    it.copy(
+                                        isLocationLoading = false,
+                                        errorMessage = "تعذر تحديد الموقع الجغرافي، يرجى التأكد من تفعيل الـ GPS"
+                                    )
                                 }
                             }
                         }.addOnFailureListener {
@@ -320,107 +380,54 @@ class PrayerTimesViewModel @JvmOverloads constructor(
      * User selects a predefined city.
      */
     fun selectCity(city: CityPreset) {
-        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putFloat(KEY_LAT, city.latitude.toFloat())
-            .putFloat(KEY_LNG, city.longitude.toFloat())
-            .putString(KEY_LOCATION_NAME, city.nameAr)
-            .putBoolean(KEY_IS_GPS, false)
-            .putString(KEY_METHOD, city.defaultMethod.name)
-            .apply()
-
-        _uiState.update {
-            it.copy(
-                currentCity = city,
-                isGpsLocation = false,
-                gpsLocationName = null,
-                calculationMethod = city.defaultMethod,
-                currentLatitude = city.latitude,
-                currentLongitude = city.longitude
-            )
+        viewModelScope.launch {
+            persistPrayerConfiguration(city.nameAr, city.latitude, city.longitude, false, city.defaultMethod)
+            _uiState.update {
+                it.copy(
+                    currentCity = city,
+                    isGpsLocation = false,
+                    gpsLocationName = null,
+                    calculationMethod = city.defaultMethod,
+                    currentLatitude = city.latitude,
+                    currentLongitude = city.longitude,
+                    eventMessage = "تم ضبط الموقع على: ${city.nameAr}"
+                )
+            }
+            loadPrayerTimes(city.latitude, city.longitude, city.nameAr, city.defaultMethod)
         }
-        loadPrayerTimes(
-            lat = city.latitude,
-            lng = city.longitude,
-            locationName = city.nameAr,
-            method = city.defaultMethod
-        )
-    }
-
-    /**
-     * Directly apply and persist GPS coordinates and location name.
-     */
-    fun applyGpsLocation(lat: Double, lng: Double, locationName: String? = null) {
-        val name = locationName ?: "موقعي الحالي"
-        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putFloat(KEY_LAT, lat.toFloat())
-            .putFloat(KEY_LNG, lng.toFloat())
-            .putString(KEY_LOCATION_NAME, name)
-            .putBoolean(KEY_IS_GPS, true)
-            .apply()
-
-        _uiState.update {
-            it.copy(
-                isGpsLocation = true,
-                gpsLocationName = name,
-                currentLatitude = lat,
-                currentLongitude = lng
-            )
-        }
-        loadPrayerTimes(
-            lat = lat,
-            lng = lng,
-            locationName = name,
-            method = _uiState.value.calculationMethod
-        )
     }
 
     /**
      * Change calculation method and refresh prayer times.
      */
     fun setCalculationMethod(method: CalculationMethod) {
-        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_METHOD, method.name).apply()
-
-        _uiState.update { it.copy(calculationMethod = method) }
-        loadPrayerTimes(
-            lat = _uiState.value.currentLatitude,
-            lng = _uiState.value.currentLongitude,
-            locationName = if (_uiState.value.isGpsLocation) {
-                _uiState.value.gpsLocationName ?: "موقعي الحالي"
-            } else {
-                _uiState.value.currentCity.nameAr
-            },
-            method = method
-        )
+        viewModelScope.launch {
+            val state = _uiState.value
+            val locationName = if (state.isGpsLocation) state.gpsLocationName ?: "موقعي الحالي" else state.currentCity.nameAr
+            persistPrayerConfiguration(locationName, state.currentLatitude, state.currentLongitude, state.isGpsLocation, method)
+            _uiState.update { it.copy(calculationMethod = method, eventMessage = "تم اعتماد طريقة الحساب: ${method.titleAr}") }
+            loadPrayerTimes(state.currentLatitude, state.currentLongitude, locationName, method)
+        }
     }
 
     /**
      * Apply location and calculation method atomically from onboarding or settings.
      */
-    fun applyOnboardingSettings(
+    suspend fun applyOnboardingSettings(
         city: CityPreset?,
         isGps: Boolean,
         gpsLat: Double?,
         gpsLng: Double?,
         gpsName: String?,
-        method: CalculationMethod
+        method: CalculationMethod,
+        hijriAdjustment: Int
     ) {
         val finalName = if (isGps) (gpsName ?: "موقعي الحالي") else (city?.nameAr ?: _uiState.value.currentCity.nameAr)
         val finalLat = if (isGps) (gpsLat ?: _uiState.value.currentLatitude) else (city?.latitude ?: _uiState.value.currentCity.latitude)
         val finalLng = if (isGps) (gpsLng ?: _uiState.value.currentLongitude) else (city?.longitude ?: _uiState.value.currentCity.longitude)
         val matchingCity = if (!isGps && city != null) city else (PrayerTimesCalculator.POPULAR_CITIES.firstOrNull { it.nameAr == finalName } ?: _uiState.value.currentCity)
 
-        val prefs = getApplication<Application>().getSharedPreferences(PREFS_LOCATION, Context.MODE_PRIVATE)
-        prefs.edit()
-            .putFloat(KEY_LAT, finalLat.toFloat())
-            .putFloat(KEY_LNG, finalLng.toFloat())
-            .putString(KEY_LOCATION_NAME, finalName)
-            .putBoolean(KEY_IS_GPS, isGps)
-            .putString(KEY_METHOD, method.name)
-            .apply()
-
+        persistPrayerConfiguration(finalName, finalLat, finalLng, isGps, method, hijriAdjustment)
         _uiState.update {
             it.copy(
                 currentCity = matchingCity,
@@ -431,13 +438,7 @@ class PrayerTimesViewModel @JvmOverloads constructor(
                 currentLongitude = finalLng
             )
         }
-
-        loadPrayerTimes(
-            lat = finalLat,
-            lng = finalLng,
-            locationName = finalName,
-            method = method
-        )
+        loadPrayerTimes(finalLat, finalLng, finalName, method, scheduleNotifications = false)
     }
 
     /**
@@ -458,8 +459,26 @@ class PrayerTimesViewModel @JvmOverloads constructor(
         )
     }
 
+    fun adjustHijri(delta: Int) {
+        val adjustment = (_uiState.value.hijriAdjustment + delta).coerceIn(-3, 3)
+        viewModelScope.launch {
+            settingsRepository.updateHijriAdjustment(adjustment)
+            _uiState.update {
+                it.copy(
+                    hijriAdjustment = adjustment,
+                    hijriDate = HijriCalendarHelper.getHijriDate(Calendar.getInstance(), adjustment),
+                    eventMessage = "تم تعديل التقويم الهجري بمقدار $adjustment يوم"
+                )
+            }
+        }
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+    }
+
+    fun clearEventMessage() {
+        _uiState.update { it.copy(eventMessage = null) }
     }
 
     /**
@@ -468,8 +487,21 @@ class PrayerTimesViewModel @JvmOverloads constructor(
     private fun startCountdownTicker() {
         countdownJob?.cancel()
         countdownJob = viewModelScope.launch {
+            var lastDay = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+            var lastYear = Calendar.getInstance().get(Calendar.YEAR)
             while (isActive) {
                 delay(1000L)
+                val currentCalendar = Calendar.getInstance()
+                val currentDay = currentCalendar.get(Calendar.DAY_OF_YEAR)
+                val currentYear = currentCalendar.get(Calendar.YEAR)
+                if (currentDay != lastDay || currentYear != lastYear) {
+                    lastDay = currentDay
+                    lastYear = currentYear
+                    _uiState.update {
+                        it.copy(hijriDate = HijriCalendarHelper.getHijriDate(currentCalendar, it.hijriAdjustment))
+                    }
+                    refresh()
+                }
                 val currentData = _uiState.value.prayerTimes ?: continue
                 val now = Calendar.getInstance()
                 val (nextName, nextTime, remainingMillis) = PrayerTimesData.computeNextPrayer(

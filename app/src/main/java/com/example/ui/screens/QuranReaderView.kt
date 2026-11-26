@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.graphics.Typeface
+
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,21 +31,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.Font
@@ -56,10 +58,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.example.R
 import com.example.data.local.QuranDataIndex
 import com.example.data.local.QuranSearchResult
-import kotlin.math.roundToInt
+import com.example.data.local.QpcV2MushafDataSource
+import com.example.data.local.QpcV2PackageInstaller
+import com.example.data.local.QpcV2PackagePart
+import com.example.data.local.QpcV2PageLine
 import com.example.data.local.VerifiedWordDocQuranDataSource
 import com.example.data.model.*
 import com.example.data.repository.QuranBuiltinData
@@ -67,6 +73,12 @@ import com.example.ui.components.AyahActionSheet
 import com.example.ui.theme.IslamicGold
 import com.example.ui.theme.LocalThemeIsDark
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Authentic King Fahd Complex Madinah Mushaf (مصحف المدينة النبوية - مجمع الملك فهد)
@@ -84,7 +96,7 @@ import kotlinx.coroutines.launch
  * - Live Ayah search with instant results.
  * - Regular / Bold authentic font switching.
  * - Page Tafsir & Ayah action sheet.
- * - Day / Night theme support.
+ * - Follows the app theme while preserving the 604 numbered Quran pages.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -103,12 +115,49 @@ fun QuranReaderView(
     onOpenReciterSelector: () -> Unit,
     allSurahs: List<SurahMeta>,
     isFullscreen: Boolean = false,
+    fontScale: Float = 1f,
     onToggleFullscreen: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val isDark = LocalThemeIsDark.current
+    val appliedFontScale = fontScale.coerceIn(1f, 1.4f)
+    val qpcInstallRevision by QpcV2PackageInstaller.installRevision.collectAsState()
+    val qpcInstallStatus = remember(context, qpcInstallRevision) {
+        QpcV2PackageInstaller.status(context)
+    }
+    var qpcDataSource by remember(context, qpcInstallStatus.isReady) {
+        mutableStateOf<QpcV2MushafDataSource?>(null)
+    }
+
+    LaunchedEffect(qpcInstallStatus.isReady) {
+        qpcDataSource = null
+        if (!qpcInstallStatus.isReady) return@LaunchedEffect
+
+        val openedSource = AtomicReference<QpcV2MushafDataSource?>(null)
+        try {
+            val source = withContext(Dispatchers.IO) {
+                val layout = QpcV2PackageInstaller.installedFile(context, QpcV2PackagePart.LAYOUT)
+                val script = QpcV2PackageInstaller.installedFile(context, QpcV2PackagePart.SCRIPT)
+                requireNotNull(layout) { "QPC V2 layout database is missing" }
+                requireNotNull(script) { "QPC V2 script database is missing" }
+                QpcV2MushafDataSource.open(layout, script).also(openedSource::set)
+            }
+            qpcDataSource = source
+            openedSource.set(null)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable + Dispatchers.IO) { openedSource.getAndSet(null)?.close() }
+            throw cancelled
+        } catch (_: Exception) {
+            withContext(NonCancellable + Dispatchers.IO) { openedSource.getAndSet(null)?.close() }
+            qpcDataSource = null
+        }
+    }
+
+    DisposableEffect(qpcDataSource) {
+        onDispose { qpcDataSource?.close() }
+    }
 
     // Dialog & Sheet States
     var showSurahIndexDialog by remember { mutableStateOf(false) }
@@ -120,7 +169,7 @@ fun QuranReaderView(
     var feedbackMessage by remember { mutableStateOf<String?>(null) }
     var areControlsVisible by remember { mutableStateOf(!isFullscreen) }
 
-    // Color Palette: AMOLED pure black for dark mode, authentic cream for light mode
+    // Keep the app's existing day/night colors; page typography is independent of theme.
     val mushafPaperColor = if (isDark) Color(0xFF000000) else Color(0xFFFCFAF3)
     val mushafCardBg = if (isDark) Color(0xFF000000) else Color(0xFFFCFAF3)
     val mushafInkColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF1F1A14)
@@ -179,14 +228,61 @@ fun QuranReaderView(
                 beyondViewportPageCount = 1
             ) { pageIndex ->
                 val displayPageNumber = pageIndex + 1
-                val lines = remember(displayPageNumber) {
-                    VerifiedWordDocQuranDataSource.getPageLinesSync(context, displayPageNumber)
+                val lines by produceState<List<String>>(
+                    initialValue = emptyList(),
+                    context,
+                    displayPageNumber
+                ) {
+                    value = try {
+                        VerifiedWordDocQuranDataSource.getPageLines(context, displayPageNumber)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
                 }
+                val qpcPageLines by produceState<List<QpcV2PageLine>?>(
+                    initialValue = null,
+                    qpcDataSource,
+                    displayPageNumber
+                ) {
+                    value = qpcDataSource?.let { source ->
+                        try {
+                            withContext(Dispatchers.IO) { source.getPageLines(displayPageNumber) }
+                                .takeIf { it.isNotEmpty() }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+                val qpcPageFont by produceState<FontFamily?>(
+                    initialValue = null,
+                    qpcPageLines != null,
+                    displayPageNumber
+                ) {
+                    val fontFile = QpcV2PackageInstaller.pageFontFile(context, displayPageNumber)
+                    value = if (qpcPageLines != null && fontFile != null) {
+                        try {
+                            withContext(Dispatchers.IO) { FontFamily(Typeface.createFromFile(fontFile)) }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } else null
+                }
+                val activeQpcLines = qpcPageLines?.takeIf { qpcPageFont != null }
+                val pageTextLines = activeQpcLines?.map(QpcV2PageLine::toMushafDisplayText) ?: lines
 
                 MushafPageItem(
                     pageNumber = displayPageNumber,
-                    lines = lines,
-                    fontFamily = quranFontFamily,
+                    lines = pageTextLines,
+                    qpcPageLines = activeQpcLines,
+                    fontFamily = qpcPageFont ?: quranFontFamily,
+                    headerFontFamily = quranFontFamily,
+                    fontScale = appliedFontScale,
                     useBoldFont = useBoldFont,
                     mushafCardBg = mushafCardBg,
                     mushafInkColor = mushafInkColor,
@@ -503,6 +599,7 @@ fun QuranReaderView(
     // 4. Ayah Search Dialog
     if (showSearchDialog) {
         AyahSearchDialog(
+            fontScale = appliedFontScale,
             onDismiss = { showSearchDialog = false },
             onSelectResult = { result ->
                 showSearchDialog = false
@@ -522,8 +619,10 @@ fun QuranReaderView(
         PageAyahsSheet(
             pageNumber = pagerState.currentPage + 1,
             ayahs = pageAyahs,
+            fontScale = appliedFontScale,
             onDismiss = { showPageAyahsSheet = false },
             onSelectAyah = { ayah ->
+                showPageAyahsSheet = false
                 selectedAyahForAction = ayah
             }
         )
@@ -531,29 +630,32 @@ fun QuranReaderView(
 
     // 6. Ayah Action Sheet (Tafsir, Audio, Copy, Bookmark)
     selectedAyahForAction?.let { ayah ->
-        AyahActionSheet(
-            ayah = ayah,
-            onDismiss = { selectedAyahForAction = null },
-            onPlaySingleAyah = {
-                onPlaySingleAyah(it)
-                selectedAyahForAction = null
-            },
-            onPlayFromAyah = {
-                onPlayFromAyah(it)
-                selectedAyahForAction = null
-            },
-            onBookmark = {
-                val sMeta = currentSurahMeta ?: QuranBuiltinData.findSurahForPage(ayah.page)
-                onBookmark(ayah.page, sMeta.number, sMeta.nameAr)
-                selectedAyahForAction = null
-                feedbackMessage = "تم حفظ علامة الآية: سورة ${sMeta.nameAr} - آية ${ayah.numberInSurah}"
-            }
-        )
+        key(ayah.surahNumber, ayah.numberInSurah) {
+            AyahActionSheet(
+                ayah = ayah,
+                fontScale = appliedFontScale,
+                onDismiss = { selectedAyahForAction = null },
+                onPlaySingleAyah = {
+                    onPlaySingleAyah(it)
+                    selectedAyahForAction = null
+                },
+                onPlayFromAyah = {
+                    onPlayFromAyah(it)
+                    selectedAyahForAction = null
+                },
+                onBookmark = {
+                    val sMeta = currentSurahMeta ?: QuranBuiltinData.findSurahForPage(ayah.page)
+                    onBookmark(ayah.page, sMeta.number, sMeta.nameAr)
+                    selectedAyahForAction = null
+                    feedbackMessage = "تم حفظ علامة الآية: سورة ${sMeta.nameAr} - آية ${ayah.numberInSurah}"
+                }
+            )
+        }
     }
 }
 /**
  * Builds an authentic annotated Quran line preserving full Arabic ligatures
- * while formatting verse numbers in ornate gold brackets ﴿ ٤ ﴾.
+ * while coloring the source verse digits without adding Quran characters.
  */
 fun buildAnnotatedQuranLine(
     lineText: String,
@@ -570,34 +672,42 @@ fun buildAnnotatedQuranLine(
         var currentIndex = 0
         for (match in matches) {
             if (match.range.first > currentIndex) {
-                val segment = lineText.substring(currentIndex, match.range.first).trim()
-                if (segment.isNotEmpty()) {
-                    withStyle(SpanStyle(color = textColor)) {
-                        append(segment)
-                    }
+                withStyle(SpanStyle(color = textColor)) {
+                    append(lineText.substring(currentIndex, match.range.first))
                 }
             }
             withStyle(SpanStyle(color = goldColor, fontWeight = FontWeight.Bold)) {
-                append(" ﴿${match.value}﴾ ")
+                append(match.value)
             }
             currentIndex = match.range.last + 1
         }
         if (currentIndex < lineText.length) {
-            val trailing = lineText.substring(currentIndex).trim()
-            if (trailing.isNotEmpty()) {
-                withStyle(SpanStyle(color = textColor)) {
-                    append(trailing)
-                }
+            withStyle(SpanStyle(color = textColor)) {
+                append(lineText.substring(currentIndex))
             }
         }
     }
 }
 
 /**
- * Renders an authentic Mushaf line where text stretches completely from the start
- * of the page to the end of the page, ensuring full-width justification with
- * high-fidelity Arabic ligatures and ornate gold verse brackets ﴿ ٤ ﴾.
+ * Renders one source Mushaf line without inserting, deleting, or rewriting Quran
+ * characters. Only the visual gaps between source words are adjusted.
  */
+private fun tokenIndexAtOffset(text: String, offset: Int): Int? =
+    Regex("\\S+").findAll(text).withIndex()
+        .firstOrNull { (_, token) -> offset in token.range }
+        ?.index
+
+private fun QpcV2PageLine.toMushafDisplayText(): String = when (lineType.lowercase()) {
+    "surah_name" -> surahNumber
+        ?.let { QuranBuiltinData.ALL_SURAHS.getOrNull(it - 1)?.nameAr }
+        ?.let { "سُورَةُ $it" }
+        .orEmpty()
+    "basmallah" -> "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ"
+    "header" -> ""
+    else -> text
+}
+
 @Composable
 fun JustifiedQuranLine(
     lineText: String,
@@ -605,152 +715,76 @@ fun JustifiedQuranLine(
     useBoldFont: Boolean,
     mushafInkColor: Color,
     bannerTextGold: Color,
+    pageNumber: Int,
+    lineIndex: Int,
+    tokenAyahs: List<Ayah?>? = null,
+    isCentered: Boolean = false,
+    onAyahLongClick: (Ayah) -> Unit,
     fontSize: TextUnit = 19.2.sp,
     isEndOfSurah: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val fontWeight = if (useBoldFont) FontWeight.Bold else FontWeight.Normal
     val tokens = remember(lineText) {
-        lineText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        lineText.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
     }
-
     if (tokens.isEmpty()) return
-
-    val numberRegex = remember { Regex("^[٠-٩]+$") }
 
     Layout(
         content = {
-            tokens.forEach { token ->
-                if (numberRegex.matches(token)) {
-                    Text(
-                        text = "﴿$token﴾",
-                        fontFamily = fontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = fontSize,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Visible,
-                        color = bannerTextGold
-                    )
-                } else if (token.any { it in '٠'..'٩' }) {
-                    val annotated = buildAnnotatedQuranLine(token, mushafInkColor, bannerTextGold)
-                    Text(
-                        text = annotated,
-                        fontFamily = fontFamily,
-                        fontWeight = if (useBoldFont) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = fontSize,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Visible,
-                        color = mushafInkColor
-                    )
-                } else {
-                    Text(
-                        text = token,
-                        fontFamily = fontFamily,
-                        fontWeight = if (useBoldFont) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = fontSize,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Visible,
-                        color = mushafInkColor
-                    )
-                }
+            tokens.forEachIndexed { tokenIndex, token ->
+                Text(
+                    text = buildAnnotatedQuranLine(token, mushafInkColor, bannerTextGold),
+                    fontFamily = fontFamily,
+                    fontWeight = fontWeight,
+                    fontSize = fontSize,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    color = mushafInkColor,
+                    modifier = Modifier.pointerInput(pageNumber, lineIndex, tokenIndex, tokenAyahs) {
+                        detectTapGestures(onLongPress = {
+                            (if (tokenAyahs != null) tokenAyahs.getOrNull(tokenIndex) else {
+                                QuranDataIndex.getAyahAtToken(pageNumber, lineIndex, tokenIndex)
+                            })
+                                ?.let(onAyahLongClick)
+                        })
+                    }
+                )
             }
         },
         modifier = modifier.fillMaxWidth()
     ) { measurables, constraints ->
-        // Measure each token unconstrained so words never wrap or break internally
-        val unconstrainedConstraints = androidx.compose.ui.unit.Constraints(
+        val looseConstraints = androidx.compose.ui.unit.Constraints(
             minWidth = 0,
             maxWidth = androidx.compose.ui.unit.Constraints.Infinity,
             minHeight = 0,
             maxHeight = androidx.compose.ui.unit.Constraints.Infinity
         )
-        val placeables = measurables.map { it.measure(unconstrainedConstraints) }
-        val count = placeables.size
-        val totalNaturalWordsWidth = placeables.sumOf { it.width }
-        val maxHeight = placeables.maxOfOrNull { it.height } ?: 0
-        val totalWidth = constraints.maxWidth
+        val words = measurables.map { it.measure(looseConstraints) }
+        val naturalTextWidth = words.sumOf { it.width }
+        val lineHeight = words.maxOfOrNull { it.height } ?: 0
+        val lineWidth = constraints.maxWidth
 
-        layout(totalWidth, maxHeight) {
-            if (count == 0) return@layout
-
-            if (count == 1) {
-                val x = (totalWidth - placeables[0].width) / 2
-                placeables[0].placeRelative(x, (maxHeight - placeables[0].height) / 2)
+        layout(lineWidth, lineHeight) {
+            if (words.size == 1) {
+                words[0].placeRelative((lineWidth - words[0].width) / 2, (lineHeight - words[0].height) / 2)
                 return@layout
             }
 
-            val minGapPx     = 2.5f  * density   // densest line still readable
-            val standardGapPx = 6.0f * density   // comfortable inter-word spacing
-            val maxJustifyGapPx = 11f * density  // cap: beyond this we center instead of stretch
+            val naturalGap = (lineWidth - naturalTextWidth).toFloat() / (words.size - 1)
+            val minGap = 4.5f * density
+            val normalGap = 7f * density
+            val maxGap = 13f * density
+            val centerLine = isCentered || isEndOfSurah || naturalGap > maxGap || naturalGap < minGap
+            val gap = if (centerLine) normalGap else naturalGap
+            val groupWidth = naturalTextWidth + (words.size - 1) * gap
+            val start = if (centerLine) ((lineWidth - groupWidth) / 2f).coerceAtLeast(0f) else 0f
 
-            // Gap needed for perfect edge-to-edge justification
-            val rawNeededGap = if (count > 1) {
-                (totalWidth - totalNaturalWordsWidth.toFloat()) / (count - 1)
-            } else 0f
-
-            // A line should be CENTERED (not stretched) when:
-            //   • it is an explicit end-of-surah closing line, OR
-            //   • it has very few words (<=5) and would need huge gaps, OR
-            //   • the computed gap exceeds our aesthetics cap
-            val shouldCenter = isEndOfSurah ||
-                (count <= 5 && rawNeededGap > maxJustifyGapPx) ||
-                rawNeededGap > maxJustifyGapPx
-
-            if (shouldCenter) {
-                // Use the smallest of: what justification would give, or the standard gap
-                val gapToUse = if (rawNeededGap in minGapPx..maxJustifyGapPx) {
-                    rawNeededGap  // fits nicely → still justify but gap is small
-                } else {
-                    standardGapPx // too sparse → center with uniform comfortable gap
-                }
-                val groupWidth = totalNaturalWordsWidth + (count - 1) * gapToUse
-                val startX = if (groupWidth >= totalWidth) {
-                    0f
-                } else {
-                    (totalWidth - groupWidth) / 2f  // center the group
-                }
-                var curX = startX
-                for (placeable in placeables) {
-                    val y = (maxHeight - placeable.height) / 2
-                    placeable.placeRelative(curX.roundToInt(), y)
-                    curX += placeable.width + gapToUse
-                }
-            } else if (rawNeededGap < minGapPx) {
-                // Line is too dense → compress words horizontally (scaleX) to guarantee minGapPx
-                val maxScale = (totalWidth - (count - 1) * minGapPx) /
-                    totalNaturalWordsWidth.toFloat()
-                val scale = maxScale.coerceIn(0.80f, 1.0f)
-                val scaledWordsWidth = totalNaturalWordsWidth * scale
-                val actualGap = (totalWidth - scaledWordsWidth) / (count - 1)
-
-                var curX = 0f
-                for (placeable in placeables) {
-                    val scaledW = placeable.width * scale
-                    val y = (maxHeight - placeable.height) / 2
-                    val scaleYVal = if (scale < 0.88f) 0.88f else 1.0f
-                    placeable.placeRelativeWithLayer(curX.roundToInt(), y) {
-                        scaleX = scale
-                        scaleY = scaleYVal
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                    }
-                    curX += scaledW + actualGap
-                }
-            } else {
-                // Standard edge-to-edge justification with authentic Arabic RTL reading flow
-                var curX = 0f
-                for (i in 0 until count) {
-                    val placeable = placeables[i]
-                    val y = (maxHeight - placeable.height) / 2
-                    val posX = if (i == count - 1) {
-                        totalWidth - placeable.width // Anchor final word flush to the trailing boundary
-                    } else {
-                        curX.roundToInt()
-                    }
-                    placeable.placeRelative(posX, y)
-                    curX += placeable.width + rawNeededGap
-                }
+            var cursor = start
+            words.forEach { word ->
+                word.placeRelative(cursor.roundToInt(), (lineHeight - word.height) / 2)
+                cursor += word.width + gap
             }
         }
     }
@@ -759,13 +793,16 @@ fun JustifiedQuranLine(
 /**
  * Single Quran Page View with Pinch-to-Zoom & Pan and exact 15-line layout.
  * Pages 1 & 2 maintain traditional ornate decorative borders and centered presentation.
- * Pages 3..604 use edge-to-edge 15 justified lines on pure black background with gold verse numbers.
+ * Pages 3..604 use a fixed 15-line Mushaf layout with the app's current palette.
  */
 @Composable
 private fun MushafPageItem(
     pageNumber: Int,
     lines: List<String>,
+    qpcPageLines: List<QpcV2PageLine>?,
     fontFamily: FontFamily,
+    headerFontFamily: FontFamily,
+    fontScale: Float,
     useBoldFont: Boolean,
     mushafCardBg: Color,
     mushafInkColor: Color,
@@ -791,15 +828,15 @@ private fun MushafPageItem(
     }
 
     val isOpeningPage = pageNumber == 1 || pageNumber == 2
-    val pageAyahs = remember(pageNumber) { QuranDataIndex.getAyahsForPage(pageNumber) }
 
     val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val dynamicFontSize = when {
-        screenWidthDp <= 360 -> 18.0.sp
-        screenWidthDp <= 390 -> 19.2.sp
-        screenWidthDp <= 420 -> 20.2.sp
-        else -> 21.2.sp
+    val baseFontSizeSp = when {
+        screenWidthDp <= 360 -> 18.0f
+        screenWidthDp <= 390 -> 19.2f
+        screenWidthDp <= 420 -> 20.2f
+        else -> 21.2f
     }
+    val dynamicFontSize = (baseFontSizeSp * fontScale.coerceIn(1f, 1.4f)).sp
 
     if (isOpeningPage) {
         // --- Pages 1 & 2: Clean Borderless Presentation (Centered lines without frames) ---
@@ -807,7 +844,7 @@ private fun MushafPageItem(
             modifier = Modifier
                 .fillMaxSize()
                 .background(mushafCardBg)
-                .transformable(state = transformState, enabled = scale > 1.05f)
+                .transformable(state = transformState, enabled = true)
                 .graphicsLayer(
                     scaleX = scale,
                     scaleY = scale,
@@ -825,35 +862,44 @@ private fun MushafPageItem(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                lines.forEach { lineText ->
-                    val isSurahHeader = lineText.startsWith("سُورَةُ")
+                lines.forEachIndexed { lineIndex, lineText ->
+                    val qpcLine = qpcPageLines?.getOrNull(lineIndex)
+                    val qpcTokenAyahs = qpcLine
+                        ?.takeIf { it.lineType.equals("ayah", ignoreCase = true) }
+                        ?.words
+                        ?.map { QuranDataIndex.getAyah(it.surahNumber, it.ayahNumber) }
+                    val isSurahHeader = qpcLine?.lineType.equals("surah_name", ignoreCase = true) ||
+                        lineText.startsWith("سُورَةُ")
+                    val isQpcBasmalah = qpcLine?.lineType.equals("basmallah", ignoreCase = true)
+                    val isFatihaBasmalah = pageNumber == 1 && isQpcBasmalah
+                    val qpcLongPressAyahs = if (isFatihaBasmalah) {
+                        lineText.split(Regex("\\s+")).filter(String::isNotEmpty)
+                            .map { QuranDataIndex.getAyah(1, 1) }
+                    } else qpcTokenAyahs
                     // On Page 1, Basmalah is Ayah 1 of Al-Fatihah, not a standalone decorative header
-                    val isStandaloneBasmalah = (pageNumber != 1 && lineText.contains("بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ") && !lineText.contains("ٱلۡحَمۡدُ"))
+                    val isStandaloneBasmalah = (isQpcBasmalah && !isFatihaBasmalah) ||
+                        (pageNumber != 1 && lineText.contains("بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ") && !lineText.contains("ٱلۡحَمۡدُ"))
 
                     if (isSurahHeader) {
                         MadinahSurahBanner(
                             surahName = lineText.replace("سُورَةُ ", "").trim(),
-                            fontFamily = fontFamily,
+                            fontFamily = headerFontFamily,
                             bgColor = bannerGold,
                             textColor = bannerTextGold,
                             borderColor = innerFrameColor
                         )
                     } else if (isStandaloneBasmalah) {
                         MadinahBasmalahHeader(
-                            fontFamily = fontFamily,
+                            fontFamily = headerFontFamily,
                             textColor = mushafInkColor,
-                            fontSizeSp = 20f
+                            fontSizeSp = 20f * fontScale.coerceIn(1f, 1.4f)
                         )
                     } else {
-                        val matchedAyah = remember(lineText, pageNumber) {
-                            pageAyahs.firstOrNull { a ->
-                                lineText.contains(a.numberInSurah.toArabicDigits()) ||
-                                (a.textAr.length >= 10 && lineText.contains(a.textAr.take(12)))
-                            } ?: pageAyahs.firstOrNull()
-                        }
-
                         val annotatedLine = remember(lineText, mushafInkColor, bannerTextGold) {
                             buildAnnotatedQuranLine(lineText, mushafInkColor, bannerTextGold)
+                        }
+                        var lineLayout by remember(lineText) {
+                            mutableStateOf<TextLayoutResult?>(null)
                         }
 
                         Text(
@@ -864,13 +910,25 @@ private fun MushafPageItem(
                             lineHeight = (dynamicFontSize.value * 1.65f).sp,
                             color = mushafInkColor,
                             textAlign = TextAlign.Center,
+                            onTextLayout = { lineLayout = it },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .pointerInput(lineText) {
+                                .pointerInput(lineText, pageNumber, lineIndex, qpcLongPressAyahs) {
                                     detectTapGestures(
                                         onTap = { onPageTap() },
-                                        onLongPress = {
-                                            matchedAyah?.let { onAyahLongClick(it) }
+                                        onLongPress = { position ->
+                                            val charOffset = lineLayout?.getOffsetForPosition(position)
+                                            val tokenIndex = charOffset?.let {
+                                                tokenIndexAtOffset(lineText, it)
+                                            }
+                                            tokenIndex?.let { index ->
+                                                val ayah = if (qpcLine != null) {
+                                                    qpcLongPressAyahs?.getOrNull(index)
+                                                } else {
+                                                    QuranDataIndex.getAyahAtToken(pageNumber, lineIndex, index)
+                                                }
+                                                ayah?.let(onAyahLongClick)
+                                            }
                                         }
                                     )
                                 }
@@ -889,7 +947,7 @@ private fun MushafPageItem(
             modifier = Modifier
                 .fillMaxSize()
                 .background(mushafCardBg)
-                .transformable(state = transformState, enabled = scale > 1.05f)
+                .transformable(state = transformState, enabled = true)
                 .graphicsLayer(
                     scaleX = scale,
                     scaleY = scale,
@@ -908,14 +966,14 @@ private fun MushafPageItem(
             ) {
                 Text(
                     text = juzName,
-                    fontFamily = fontFamily,
+                    fontFamily = headerFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = bannerTextGold.copy(alpha = 0.85f)
                 )
                 Text(
                     text = "سُورَةُ " + surahMeta.nameAr,
-                    fontFamily = fontFamily,
+                    fontFamily = headerFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = bannerTextGold.copy(alpha = 0.85f)
@@ -937,8 +995,15 @@ private fun MushafPageItem(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 lines.forEachIndexed { lineIdx, lineText ->
-                    val isSurahHeader = lineText.startsWith("سُورَةُ")
-                    val isStandaloneBasmalah = (pageNumber != 1 && lineText.contains("بِسۡمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ") && !lineText.contains("ٱلۡحَمْدُ"))
+                    val qpcLine = qpcPageLines?.getOrNull(lineIdx)
+                    val qpcTokenAyahs = qpcLine
+                        ?.takeIf { it.lineType.equals("ayah", ignoreCase = true) }
+                        ?.words
+                        ?.map { QuranDataIndex.getAyah(it.surahNumber, it.ayahNumber) }
+                    val isSurahHeader = qpcLine?.lineType.equals("surah_name", ignoreCase = true) ||
+                        lineText.startsWith("سُورَةُ")
+                    val isStandaloneBasmalah = qpcLine?.lineType.equals("basmallah", ignoreCase = true) ||
+                        (pageNumber != 1 && lineText.contains("بِسۡمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ") && !lineText.contains("ٱلۡحَمْدُ"))
                     val nextLine = lines.getOrNull(lineIdx + 1)?.trim() ?: ""
                     val isEndOfSurah = nextLine.startsWith("سُورَةُ") || (pageNumber == 604 && lineIdx == lines.lastIndex)
 
@@ -951,42 +1016,35 @@ private fun MushafPageItem(
                         if (isSurahHeader) {
                             MadinahSurahBanner(
                                 surahName = lineText.replace("سُورَةُ ", "").trim(),
-                                fontFamily = fontFamily,
+                                fontFamily = headerFontFamily,
                                 bgColor = bannerGold,
                                 textColor = bannerTextGold,
                                 borderColor = innerFrameColor
                             )
                         } else if (isStandaloneBasmalah) {
                             MadinahBasmalahHeader(
-                                fontFamily = fontFamily,
+                                fontFamily = headerFontFamily,
                                 textColor = mushafInkColor,
-                                fontSizeSp = 18f
+                                fontSizeSp = 18f * fontScale.coerceIn(1f, 1.4f)
                             )
                         } else {
-                            val matchedAyah = remember(lineText, pageNumber) {
-                                pageAyahs.firstOrNull { a ->
-                                    lineText.contains(a.numberInSurah.toArabicDigits()) ||
-                                    (a.textAr.length >= 10 && lineText.contains(a.textAr.take(12)))
-                                } ?: pageAyahs.firstOrNull()
-                            }
-
                             JustifiedQuranLine(
                                 lineText = lineText,
                                 fontFamily = fontFamily,
                                 useBoldFont = useBoldFont,
                                 mushafInkColor = mushafInkColor,
                                 bannerTextGold = bannerTextGold,
+                                pageNumber = pageNumber,
+                                lineIndex = lineIdx,
+                                tokenAyahs = qpcTokenAyahs,
+                                isCentered = qpcLine?.isCentered == true,
+                                onAyahLongClick = onAyahLongClick,
                                 fontSize = dynamicFontSize,
                                 isEndOfSurah = isEndOfSurah,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .pointerInput(lineText) {
-                                        detectTapGestures(
-                                            onTap = { onPageTap() },
-                                            onLongPress = {
-                                                matchedAyah?.let { onAyahLongClick(it) }
-                                            }
-                                        )
+                                        detectTapGestures(onTap = { onPageTap() })
                                     }
                             )
                         }
@@ -1010,7 +1068,7 @@ private fun MushafPageItem(
             ) {
                 Text(
                     text = pageNumber.toArabicDigits(),
-                    fontFamily = fontFamily,
+                    fontFamily = headerFontFamily,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = bannerTextGold.copy(alpha = 0.85f)
@@ -1443,19 +1501,34 @@ fun PageJumpDialog(
  */
 @Composable
 fun AyahSearchDialog(
+    fontScale: Float = 1f,
     onDismiss: () -> Unit,
     onSelectResult: (QuranSearchResult) -> Unit
 ) {
     val context = LocalContext.current
+    val appliedFontScale = fontScale.coerceIn(1f, 1.4f)
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<QuranSearchResult>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
 
     LaunchedEffect(query) {
         val trimmed = query.trim()
-        if (trimmed.length >= 2) {
-            results = QuranDataIndex.searchAyahs(context, trimmed, limit = 60)
-        } else {
+        if (trimmed.length < 2) {
             results = emptyList()
+            isSearching = false
+            return@LaunchedEffect
+        }
+
+        results = emptyList()
+        isSearching = true
+        try {
+            delay(150)
+            QuranDataIndex.ensureInitialized(context)
+            results = withContext(Dispatchers.Default) {
+                QuranDataIndex.searchAyahs(trimmed)
+            }
+        } finally {
+            isSearching = false
         }
     }
 
@@ -1499,12 +1572,24 @@ fun AyahSearchDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (results.isNotEmpty()) {
+                if (isSearching) {
+                    Text(
+                        text = "جارٍ البحث في آيات القرآن…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (results.isNotEmpty()) {
                     Text(
                         text = "عُثر على ${results.size.toArabicDigits()} نتيجة:",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
+                    )
+                } else if (query.trim().length >= 2) {
+                    Text(
+                        text = "لا توجد آيات تطابق عبارة البحث.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -1548,8 +1633,8 @@ fun AyahSearchDialog(
                                 Text(
                                     text = res.matchedSnippet,
                                     fontFamily = com.example.ui.theme.UthmanicHafsVer12FontFamily,
-                                    fontSize = 15.sp,
-                                    lineHeight = 22.sp,
+                                    fontSize = (15f * appliedFontScale).sp,
+                                    lineHeight = (22f * appliedFontScale).sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1570,9 +1655,11 @@ fun AyahSearchDialog(
 fun PageAyahsSheet(
     pageNumber: Int,
     ayahs: List<Ayah>,
+    fontScale: Float = 1f,
     onDismiss: () -> Unit,
     onSelectAyah: (Ayah) -> Unit
 ) {
+    val appliedFontScale = fontScale.coerceIn(1f, 1.4f)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -1629,8 +1716,8 @@ fun PageAyahsSheet(
                                 Text(
                                     text = ayah.textAr,
                                     fontFamily = com.example.ui.theme.UthmanicHafsVer12FontFamily,
-                                    fontSize = 16.sp,
-                                    lineHeight = 24.sp,
+                                    fontSize = (16f * appliedFontScale).sp,
+                                    lineHeight = (24f * appliedFontScale).sp,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )

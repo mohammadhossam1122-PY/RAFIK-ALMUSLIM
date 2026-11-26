@@ -1,37 +1,42 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.text.Html
+import android.os.Build
+import com.example.data.local.OfflineQuranContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * Repository for fetching, caching, and serving authentic Quranic Tafsir
- * (التفسير الميسر وتفسير السعدي ومعاني الآيات).
+ * (التفسير الميسر).
  */
 class TafsirRepository(private val context: Context) {
 
-    private val memoryCache = ConcurrentHashMap<String, String>()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private companion object {
+        val memoryCache = ConcurrentHashMap<String, String>()
+    }
 
-    private val prefs = context.getSharedPreferences("rafiq_tafsir_cache", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences("rafiq_tafsir_cache", Context.MODE_PRIVATE)
 
     suspend fun getTafsir(
         surahNumber: Int,
-        ayahNumber: Int,
-        isSaadi: Boolean = false
+        ayahNumber: Int
     ): String = withContext(Dispatchers.IO) {
-        val cacheKey = "${surahNumber}_${ayahNumber}_${if (isSaadi) "saadi" else "muyassar"}"
+        val cacheKey = "${surahNumber}_${ayahNumber}_muyassar"
 
         // 1. Check memory cache
         memoryCache[cacheKey]?.let { return@withContext it }
+
+        // The King Fahd Complex Muyassar dataset is bundled locally for complete offline access.
+        val official = runCatching {
+            OfflineQuranContent.getMuyassarTafsir(context, surahNumber, ayahNumber)
+        }.getOrNull()?.let(::decodeHtml)
+        if (!official.isNullOrBlank()) {
+            memoryCache[cacheKey] = official
+            return@withContext official
+        }
 
         // 2. Check persistent SharedPreferences cache
         val localCached = prefs.getString(cacheKey, null)
@@ -40,41 +45,22 @@ class TafsirRepository(private val context: Context) {
             return@withContext localCached
         }
 
-        // 3. Fallback to builtin authentic tafsir for major verses if offline
+        // 3. Fallback to the bundled short tafsir for a verse missing from the complete local dataset.
         val builtin = getBuiltinTafsir(surahNumber, ayahNumber)
-        if (builtin != null && !isSaadi) {
-            memoryCache[cacheKey] = builtin
-            return@withContext builtin
+        val result = builtin ?: "لا يتوفر تفسير محفوظ لهذه الآية."
+        memoryCache[cacheKey] = result
+        result
+    }
+
+    private fun decodeHtml(text: String): String {
+        val spanned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            Html.fromHtml(text, Html.FROM_HTML_MODE_COMPACT)
+        } else {
+            @Suppress("DEPRECATION")
+            Html.fromHtml(text)
         }
-
-        // 4. Fetch from authentic Quran Tafsir API (Quran.com Tafsir 16 = Muyassar, 169 = Saadi)
-        val tafsirId = if (isSaadi) 169 else 16
-        val url = "https://api.quran.com/api/v4/quran/tafsirs/$tafsirId?verse_key=$surahNumber:$ayahNumber"
-
-        try {
-            val request = Request.Builder().url(url).build()
-            val response = client.newCall(request).execute()
-            if (response.isSuccessful) {
-                val body = response.body?.string()
-                if (!body.isNullOrBlank()) {
-                    val json = JSONObject(body)
-                    val tafsirsArray = json.optJSONArray("tafsirs")
-                    if (tafsirsArray != null && tafsirsArray.length() > 0) {
-                        val textHtml = tafsirsArray.getJSONObject(0).optString("text", "")
-                        val cleaned = textHtml.replace(Regex("<[^>]*>"), "").trim()
-                        if (cleaned.isNotBlank()) {
-                            memoryCache[cacheKey] = cleaned
-                            prefs.edit().putString(cacheKey, cleaned).apply()
-                            return@withContext cleaned
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-            // Network fallback
-        }
-
-        builtin ?: "التفسير الميسر: يتناول معنى الآية الكريمة، لبيان مراد الله تعالى وإعانة القارئ على التدبر والعمل بما جاء فيها. (يرجى الاتصال بالإنترنت لتحميل الشرح الموسع)."
+        return spanned.toString().replace(Regex("[\\t\\x0B\\f\\r ]+"), " ")
+            .replace(Regex(" *\\n *"), "\n").trim()
     }
 
     private fun getBuiltinTafsir(surah: Int, ayah: Int): String? {

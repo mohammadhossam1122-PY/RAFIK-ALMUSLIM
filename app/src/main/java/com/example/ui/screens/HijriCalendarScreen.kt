@@ -35,8 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.toArabicDigits
 import com.example.service.*
-import com.example.ui.PrayerTimesViewModel
-import com.example.ui.RafiqUiState
+import com.example.ui.PrayerTimesUiState
 import com.example.ui.components.HijriDateConverterCard
 import com.example.ui.theme.IslamicGold
 import java.util.Calendar
@@ -54,8 +53,7 @@ private val WEEKDAY_HEADERS = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HijriCalendarScreen(
-    uiState: RafiqUiState,
-    prayerTimesViewModel: PrayerTimesViewModel? = null,
+    prayerState: PrayerTimesUiState,
     onAdjustHijri: (Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -68,8 +66,8 @@ fun HijriCalendarScreen(
 
     // Current real-time Hijri date for "Today" baseline
     val todayCal = remember { Calendar.getInstance() }
-    val initialTodayHijri = remember(uiState.hijriDate, uiState.hijriAdjustment) {
-        uiState.hijriDate ?: HijriCalendarHelper.getHijriDate(todayCal, uiState.hijriAdjustment)
+    val initialTodayHijri = remember(prayerState.hijriDate, prayerState.hijriAdjustment) {
+        prayerState.hijriDate ?: HijriCalendarHelper.getHijriDate(todayCal, prayerState.hijriAdjustment)
     }
 
     // Interactive browsing state (Year and Month)
@@ -80,11 +78,11 @@ fun HijriCalendarScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
 
     // Calculation of grid for current browsing month
-    val monthGrid = remember(browsingYear, browsingMonth, uiState.hijriAdjustment) {
+    val monthGrid = remember(browsingYear, browsingMonth, prayerState.hijriAdjustment) {
         HijriCalendarHelper.getHijriMonthGrid(
             hYear = browsingYear,
             hMonth = browsingMonth,
-            adjustmentDays = uiState.hijriAdjustment
+            adjustmentDays = prayerState.hijriAdjustment
         )
     }
 
@@ -99,7 +97,7 @@ fun HijriCalendarScreen(
     }
 
     // Calculated prayer times for the selected day in user's city
-    val selectedDayPrayerTimes = remember(selectedDay, uiState.latitude, uiState.longitude, uiState.calculationMethod) {
+    val selectedDayPrayerTimes = remember(selectedDay, prayerState.currentLatitude, prayerState.currentLongitude, prayerState.calculationMethod) {
         selectedDay?.let { day ->
             val cal = Calendar.getInstance().apply {
                 set(Calendar.YEAR, day.gregorianYear)
@@ -109,10 +107,10 @@ fun HijriCalendarScreen(
                 set(Calendar.MINUTE, 0)
             }
             PrayerTimesCalculator.calculate(
-                latitude = uiState.latitude,
-                longitude = uiState.longitude,
+                latitude = prayerState.currentLatitude,
+                longitude = prayerState.currentLongitude,
                 date = cal,
-                method = uiState.calculationMethod
+                method = prayerState.calculationMethod
             )
         }
     }
@@ -156,7 +154,7 @@ fun HijriCalendarScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "تقويم أم القرى • ${uiState.cityName}",
+                            text = "تقويم أم القرى • ${if (prayerState.isGpsLocation) prayerState.gpsLocationName ?: "موقعي الحالي" else prayerState.currentCity.nameAr}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -170,7 +168,7 @@ fun HijriCalendarScreen(
                     // "Today" snap button
                     FilledTonalButton(
                         onClick = {
-                            val todayFresh = HijriCalendarHelper.getHijriDate(Calendar.getInstance(), uiState.hijriAdjustment)
+                            val todayFresh = HijriCalendarHelper.getHijriDate(Calendar.getInstance(), prayerState.hijriAdjustment)
                             browsingYear = todayFresh.year
                             browsingMonth = todayFresh.monthNumber
                             selectedDayNumber = todayFresh.day
@@ -531,12 +529,12 @@ fun HijriCalendarScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "مواقيت الصلوات لهذا اليوم (${uiState.cityName}):",
+                                            text = "مواقيت الصلوات لهذا اليوم (${if (prayerState.isGpsLocation) prayerState.gpsLocationName ?: "موقعي الحالي" else prayerState.currentCity.nameAr}):",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            text = uiState.calculationMethod.titleAr,
+                                            text = prayerState.calculationMethod.titleAr,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -708,8 +706,8 @@ fun HijriCalendarScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         FilledTonalIconButton(
-                                            onClick = { onAdjustHijri(uiState.hijriAdjustment - 1) },
-                                            enabled = uiState.hijriAdjustment > -2
+                                            onClick = { onAdjustHijri(prayerState.hijriAdjustment - 1) },
+                                            enabled = prayerState.hijriAdjustment > -2
                                         ) {
                                             Icon(Icons.Filled.Remove, contentDescription = "إنقاص يوم")
                                         }
@@ -717,8 +715,8 @@ fun HijriCalendarScreen(
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text(
                                                 text = when {
-                                                    uiState.hijriAdjustment > 0 -> "+${uiState.hijriAdjustment.toArabicDigits()} يوم"
-                                                    uiState.hijriAdjustment < 0 -> "${uiState.hijriAdjustment.toArabicDigits()} يوم"
+                                                    prayerState.hijriAdjustment > 0 -> "+${prayerState.hijriAdjustment.toArabicDigits()} يوم"
+                                                    prayerState.hijriAdjustment < 0 -> "${prayerState.hijriAdjustment.toArabicDigits()} يوم"
                                                     else -> "تطابق تام (٠ يوم)"
                                                 },
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -732,14 +730,14 @@ fun HijriCalendarScreen(
                                         }
 
                                         FilledTonalIconButton(
-                                            onClick = { onAdjustHijri(uiState.hijriAdjustment + 1) },
-                                            enabled = uiState.hijriAdjustment < 2
+                                            onClick = { onAdjustHijri(prayerState.hijriAdjustment + 1) },
+                                            enabled = prayerState.hijriAdjustment < 2
                                         ) {
                                             Icon(Icons.Filled.Add, contentDescription = "زيادة يوم")
                                         }
                                     }
 
-                                    if (uiState.hijriAdjustment != 0) {
+                                    if (prayerState.hijriAdjustment != 0) {
                                         TextButton(
                                             onClick = { onAdjustHijri(0) },
                                             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -753,7 +751,7 @@ fun HijriCalendarScreen(
                         2 -> {
                             // Date Converter Card
                             HijriDateConverterCard(
-                                uiState = uiState,
+                                prayerState = prayerState,
                                 apiHijriDate = null,
                                 onAdjustHijri = onAdjustHijri,
                                 modifier = Modifier.fillMaxWidth()

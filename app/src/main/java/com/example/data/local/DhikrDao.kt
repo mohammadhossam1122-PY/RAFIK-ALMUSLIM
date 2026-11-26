@@ -68,6 +68,26 @@ interface DhikrDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdateSettings(settings: PrayerSettingsEntity)
 
+    @androidx.room.Transaction
+    suspend fun updatePrayerConfiguration(
+        cityName: String,
+        latitude: Double,
+        longitude: Double,
+        calculationMethod: String,
+        hijriAdjustment: Int
+    ) {
+        val current = getSettings() ?: PrayerSettingsEntity()
+        insertOrUpdateSettings(
+            current.copy(
+                cityName = cityName,
+                latitude = latitude,
+                longitude = longitude,
+                calculationMethod = calculationMethod,
+                hijriAdjustment = hijriAdjustment.coerceIn(-3, 3)
+            )
+        )
+    }
+
     @Query("UPDATE prayer_settings SET hijriAdjustment = :adjustment WHERE id = 1")
     suspend fun updateHijriAdjustment(adjustment: Int)
 

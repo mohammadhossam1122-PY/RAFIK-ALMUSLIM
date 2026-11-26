@@ -42,3 +42,8 @@ landing_page/downloads/*.apk
 # Reports
 build/reports/
 app/build/reports/
+
+# Build user caches & large downloaded bundles
+.gradle-user-home/
+*.zip
+qul-downloads/

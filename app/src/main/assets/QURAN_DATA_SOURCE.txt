@@ -1,0 +1,6 @@
+Quran and Tafsir dataset: King Fahd Glorious Quran Printing Complex (KFGQPC)
+Source: https://qurancomplex.gov.sa/quran-dev/
+Archive: hafs_tafseerMouaser_v3.zip (version 3.0; update 2023-01-08)
+Official download: https://download.qurancomplex.gov.sa/resources_dev/hafs_tafseerMouaser_v3.zip
+Official archive MD5 verified: b38703983d438a5cd22269b746eaac0c
+Contains per-ayah Emlaey search text and Tafseer Muyassar. The Mushaf page-line source remains quran_pages_extracted.json.

@@ -5,12 +5,15 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -26,10 +29,10 @@ import com.example.ui.theme.IslamicGold
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.notifications.SmartNotificationManager
 import com.example.ui.NavigationTab
 import com.example.ui.RafiqViewModel
 import com.example.ui.PrayerTimesViewModel
+import com.example.ui.PrayerTimesUiState
 import com.example.ui.QuranViewModel
 import com.example.ui.screens.AdhkarScreen
 import com.example.ui.screens.PrayerTimesScreen
@@ -47,6 +50,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 class MainActivity : ComponentActivity() {
 
@@ -80,14 +85,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // 2. Ensure all 5 prayer alarms are armed with AlarmManager
-        try {
-            SmartNotificationManager.rescheduleFromSavedLocation(this)
-        } catch (_: Exception) {}
-
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val quranUiState by quranViewModel.uiState.collectAsStateWithLifecycle()
+            val prayerShellFlow = remember(prayerTimesViewModel) {
+                prayerTimesViewModel.uiState
+                    .map { it.withoutCountdownForAppShell() }
+                    .distinctUntilChanged()
+            }
+            val prayerUiState by prayerShellFlow.collectAsStateWithLifecycle(
+                initialValue = prayerTimesViewModel.uiState.value.withoutCountdownForAppShell()
+            )
+            val gpsLocationPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) {
+                prayerTimesViewModel.fetchPrayerTimesByGps(this@MainActivity)
+            }
 
             RafiqTheme(
                 themeMode = uiState.themeMode,
@@ -107,6 +120,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val snackbarHostState = remember { SnackbarHostState() }
                     val isQuranReaderOpen = uiState.currentTab == NavigationTab.QURAN && quranUiState.isFullscreenReading
+                    val isDarkTheme = when (uiState.themeMode) {
+                        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                        AppThemeMode.LIGHT -> false
+                        AppThemeMode.DARK -> true
+                    }
+
+                    SideEffect {
+                        val useLightSystemBarIcons = !isDarkTheme
+                        WindowCompat.getInsetsController(window, window.decorView).apply {
+                            isAppearanceLightStatusBars = useLightSystemBarIcons
+                            isAppearanceLightNavigationBars = useLightSystemBarIcons
+                        }
+                    }
 
                     LaunchedEffect(uiState.statusMessage) {
                         uiState.statusMessage?.let { message ->
@@ -117,20 +143,57 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    LaunchedEffect(prayerUiState.errorMessage) {
+                        prayerUiState.errorMessage?.let { message ->
+                            snackbarHostState.showSnackbar(
+                                message = message,
+                                duration = SnackbarDuration.Short
+                            )
+                            prayerTimesViewModel.dismissError()
+                        }
+                    }
+
+                    LaunchedEffect(prayerUiState.eventMessage) {
+                        prayerUiState.eventMessage?.let { message ->
+                            snackbarHostState.showSnackbar(
+                                message = message,
+                                duration = SnackbarDuration.Short
+                            )
+                            prayerTimesViewModel.clearEventMessage()
+                        }
+                    }
+
                     var showCustomThemeStudio by remember { mutableStateOf(false) }
                     var showCityDialog by remember { mutableStateOf(false) }
 
                     if (showCityDialog) {
                         CitySelectionDialog(
-                            currentCityName = uiState.cityName,
+                            currentCityName = if (prayerUiState.isGpsLocation) {
+                                prayerUiState.gpsLocationName ?: "موقعي الحالي"
+                            } else prayerUiState.currentCity.nameAr,
                             onSelectCity = { city ->
-                                viewModel.selectCity(city)
                                 prayerTimesViewModel.selectCity(city)
                                 showCityDialog = false
                             },
                             onGpsClick = {
-                                viewModel.fetchPrayerTimesByGps(this@MainActivity)
-                                prayerTimesViewModel.fetchPrayerTimesByGps(this@MainActivity)
+                                val hasFinePermission = ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val hasCoarsePermission = ContextCompat.checkSelfPermission(
+                                    this@MainActivity,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasFinePermission || hasCoarsePermission) {
+                                    prayerTimesViewModel.fetchPrayerTimesByGps(this@MainActivity)
+                                } else {
+                                    gpsLocationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
                                 showCityDialog = false
                             },
                             onDismiss = { showCityDialog = false }
@@ -143,7 +206,9 @@ class MainActivity : ComponentActivity() {
                             if (!isQuranReaderOpen) {
                                 RafiqTopBar(
                                     currentTab = uiState.currentTab,
-                                    cityName = uiState.cityName,
+                                    cityName = if (prayerUiState.isGpsLocation) {
+                                        prayerUiState.gpsLocationName ?: "موقعي الحالي"
+                                    } else prayerUiState.currentCity.nameAr,
                                     themeMode = uiState.themeMode,
                                     themePreset = uiState.themePreset,
                                     customPrimaryColorLong = uiState.customPrimaryColorLong,
@@ -184,7 +249,10 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                                 NavigationTab.QURAN -> {
-                                    QuranScreen(quranViewModel = quranViewModel)
+                                    QuranScreen(
+                                        quranViewModel = quranViewModel,
+                                        fontScale = uiState.fontScale
+                                    )
                                 }
                                 NavigationTab.ADHKAR -> {
                                     AdhkarScreen(
@@ -227,6 +295,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+private fun PrayerTimesUiState.withoutCountdownForAppShell(): PrayerTimesUiState = copy(
+    prayerTimes = prayerTimes?.copy(
+        timeRemainingMillis = 0L,
+        timeRemainingFormatted = ""
+    )
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

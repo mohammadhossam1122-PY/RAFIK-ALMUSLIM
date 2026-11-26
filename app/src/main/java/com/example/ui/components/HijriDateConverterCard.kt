@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.example.service.GregorianDate
 import com.example.service.HijriCalendarHelper
 import com.example.service.HijriDate
-import com.example.ui.RafiqUiState
+import com.example.ui.PrayerTimesUiState
 import com.example.ui.theme.IslamicGold
 import java.util.Calendar
 
@@ -44,7 +44,7 @@ private val GREGORIAN_MONTHS_AR = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HijriDateConverterCard(
-    uiState: RafiqUiState,
+    prayerState: PrayerTimesUiState,
     apiHijriDate: String? = null,
     onAdjustHijri: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -60,7 +60,7 @@ fun HijriDateConverterCard(
     val todayGDay = currentCal.get(Calendar.DAY_OF_MONTH)
 
     // Current Hijri date object (accurate offline Umm Al-Qura calculation)
-    val currentHijri = uiState.hijriDate
+    val currentHijri = prayerState.hijriDate
     val displayHijriHeader = currentHijri?.fullFormattedArabic
         ?: apiHijriDate?.ifBlank { null }
         ?: "1 رمضان 1448 هـ"
@@ -70,12 +70,12 @@ fun HijriDateConverterCard(
     var convGMonth by remember { mutableIntStateOf(todayGMonth) }
     var convGDay by remember { mutableIntStateOf(todayGDay) }
 
-    val convertedHijriResult = remember(convGYear, convGMonth, convGDay, uiState.hijriAdjustment) {
+    val convertedHijriResult = remember(convGYear, convGMonth, convGDay, prayerState.hijriAdjustment) {
         HijriCalendarHelper.convertGregorianToHijri(
             gYear = convGYear,
             gMonth = convGMonth,
             gDay = convGDay,
-            adjustmentDays = uiState.hijriAdjustment
+            adjustmentDays = prayerState.hijriAdjustment
         )
     }
 
@@ -182,7 +182,7 @@ fun HijriDateConverterCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (uiState.hijriAdjustment > 0) "+${uiState.hijriAdjustment}" else "${uiState.hijriAdjustment}",
+                                text = if (prayerState.hijriAdjustment > 0) "+${prayerState.hijriAdjustment}" else "${prayerState.hijriAdjustment}",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary

@@ -16,37 +16,15 @@ import com.example.data.model.PrayerSettingsEntity
 import com.example.data.repository.DhikrRepository
 import com.example.notifications.SmartNotificationManager
 import com.example.security.SecurityManager
-import com.example.service.CalculationMethod
-import com.example.service.HijriCalendarHelper
-import com.example.service.HijriDate
-import com.example.service.PrayerTimes
-import com.example.service.PrayerTimesCalculator
-import com.example.service.QiblaCalculator
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import android.location.Geocoder
-import com.google.android.gms.location.FusedLocationProviderClient
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
-import java.util.Locale
-import java.util.Calendar
 
 data class RafiqUiState(
     val currentTab: NavigationTab = NavigationTab.PRAYER_TIMES,
     val selectedDhikrCategory: String = "ALL", // "MORNING", "EVENING", "AFTER_PRAYER", "TASBIH", "FAVORITE"
     val adhkarList: List<DhikrEntity> = emptyList(),
     val activeDhikrIndex: Int = 0,
-    val prayerTimes: PrayerTimes? = null,
-    val hijriDate: HijriDate? = null,
-    val qiblaAngle: Double = 0.0,
-    val cityName: String = "مكة المكرمة",
-    val latitude: Double = 21.4225,
-    val longitude: Double = 39.8262,
-    val calculationMethod: CalculationMethod = CalculationMethod.UMM_AL_QURA,
-    val hijriAdjustment: Int = 0,
     val settings: PrayerSettingsEntity = PrayerSettingsEntity(),
     // Electronic Tasbih
     val tasbihCount: Int = 0,
@@ -138,9 +116,11 @@ class RafiqViewModel(
         val savedCustomPrimary = themePrefs.getLong("custom_primary_color", 0xFF0F603EL)
         val savedCustomAccent = themePrefs.getLong("custom_accent_color", 0xFFF5C757L)
         val savedCustomBg = themePrefs.getString("custom_bg_mode_id", "MIDNIGHT_NAVY") ?: "MIDNIGHT_NAVY"
+        val savedFontScale = themePrefs.getFloat("font_scale", 1.0f).coerceIn(1.0f, 1.4f)
 
         _uiState.update {
             it.copy(
+                fontScale = savedFontScale,
                 themeMode = initialThemeMode,
                 themePreset = initialPreset,
                 customPrimaryColorLong = savedCustomPrimary,
@@ -161,22 +141,11 @@ class RafiqViewModel(
             )
         }
 
-        // Observe Settings
+        // Observe settings used by notifications and other Rafiq features.
         viewModelScope.launch {
             repository.settingsFlow.collect { settings ->
                 if (settings != null) {
-                    val method = CalculationMethod.fromId(settings.calculationMethod)
-                    _uiState.update { current ->
-                        current.copy(
-                            settings = settings,
-                            cityName = settings.cityName,
-                            latitude = settings.latitude,
-                            longitude = settings.longitude,
-                            calculationMethod = method,
-                            hijriAdjustment = settings.hijriAdjustment
-                        )
-                    }
-                    refreshPrayerTimesAndHijri()
+                    _uiState.update { it.copy(settings = settings) }
                 }
             }
         }
@@ -188,18 +157,6 @@ class RafiqViewModel(
             }
         }
 
-        // Periodic check (every 15 minutes) to update prayer times and Hijri date when midnight crosses
-        viewModelScope.launch {
-            var lastDay = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-            while (isActive) {
-                delay(15 * 60 * 1000L)
-                val currentDay = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
-                if (currentDay != lastDay) {
-                    lastDay = currentDay
-                    refreshPrayerTimesAndHijri()
-                }
-            }
-        }
     }
 
     fun setTab(tab: NavigationTab) {
@@ -208,128 +165,6 @@ class RafiqViewModel(
 
     fun setDhikrCategory(category: String) {
         _uiState.update { it.copy(selectedDhikrCategory = category) }
-    }
-
-    fun refreshPrayerTimesAndHijri() {
-        val current = _uiState.value
-        val cal = Calendar.getInstance()
-        val prayers = PrayerTimesCalculator.calculate(
-            latitude = current.latitude,
-            longitude = current.longitude,
-            date = cal,
-            method = current.calculationMethod
-        )
-        val hijri = HijriCalendarHelper.getHijriDate(cal, current.hijriAdjustment)
-        val qibla = QiblaCalculator.calculateQiblaAngle(current.latitude, current.longitude)
-
-        _uiState.update {
-            it.copy(
-                prayerTimes = prayers,
-                hijriDate = hijri,
-                qiblaAngle = qibla
-            )
-        }
-    }
-
-    fun selectCity(city: com.example.service.CityPreset) {
-        val locPrefs = getApplication<Application>().getSharedPreferences(PrayerTimesViewModel.PREFS_LOCATION, Context.MODE_PRIVATE)
-        locPrefs.edit()
-            .putFloat(PrayerTimesViewModel.KEY_LAT, city.latitude.toFloat())
-            .putFloat(PrayerTimesViewModel.KEY_LNG, city.longitude.toFloat())
-            .putString(PrayerTimesViewModel.KEY_LOCATION_NAME, city.nameAr)
-            .putBoolean(PrayerTimesViewModel.KEY_IS_GPS, false)
-            .putString(PrayerTimesViewModel.KEY_METHOD, city.defaultMethod.name)
-            .apply()
-
-        viewModelScope.launch {
-            repository.updateLocation(city.nameAr, city.latitude, city.longitude)
-            repository.updateCalculationMethod(city.defaultMethod.idName)
-            _uiState.update {
-                it.copy(
-                    cityName = city.nameAr,
-                    latitude = city.latitude,
-                    longitude = city.longitude,
-                    calculationMethod = city.defaultMethod
-                )
-            }
-            refreshPrayerTimesAndHijri()
-            showStatus("تم ضبط الموقع على: ${city.nameAr}")
-        }
-    }
-
-    fun fetchPrayerTimesByGps(context: Context) {
-        val fusedClient: FusedLocationProviderClient =
-            LocationServices.getFusedLocationProviderClient(context)
-        val cancellationSource = CancellationTokenSource()
-        try {
-            fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancellationSource.token)
-                .addOnSuccessListener { location ->
-                    if (location != null) {
-                        val lat = location.latitude
-                        val lng = location.longitude
-                        var resolvedName = "موقعي الحالي"
-                        try {
-                            val geocoder = Geocoder(context, Locale.forLanguageTag("ar"))
-                            // The synchronous getFromLocation API is deprecated in API 33+.
-                            // The async version requires a callback, which is harder to use here.
-                            // Since we are already on a background thread (addOnSuccessListener runs
-                            // on main thread but the actual geocoding is fast), this is acceptable.
-                            @Suppress("DEPRECATION")
-                            val addresses = geocoder.getFromLocation(lat, lng, 1)
-                            if (!addresses.isNullOrEmpty()) {
-                                val address = addresses[0]
-                                val city = address.locality ?: address.subAdminArea ?: address.adminArea
-                                val country = address.countryName
-                                resolvedName = listOfNotNull(city, country).joinToString("، ")
-                            }
-                        } catch (_: Exception) {}
-
-                        val locPrefs = getApplication<Application>().getSharedPreferences(PrayerTimesViewModel.PREFS_LOCATION, Context.MODE_PRIVATE)
-                        locPrefs.edit()
-                            .putFloat(PrayerTimesViewModel.KEY_LAT, lat.toFloat())
-                            .putFloat(PrayerTimesViewModel.KEY_LNG, lng.toFloat())
-                            .putString(PrayerTimesViewModel.KEY_LOCATION_NAME, resolvedName)
-                            .putBoolean(PrayerTimesViewModel.KEY_IS_GPS, true)
-                            .apply()
-
-                        viewModelScope.launch {
-                            repository.updateLocation(resolvedName, lat, lng)
-                            _uiState.update {
-                                it.copy(cityName = resolvedName, latitude = lat, longitude = lng)
-                            }
-                            refreshPrayerTimesAndHijri()
-                            showStatus("تم تحديث الموقع بنجاح: $resolvedName")
-                        }
-                    }
-                }
-        } catch (_: SecurityException) {
-            showStatus("يرجى منح إذن الوصول للموقع الجغرافي")
-        } catch (e: Exception) {
-            showStatus("تعذر جلب الموقع الجغرافي")
-        }
-    }
-
-    fun setCalculationMethod(method: CalculationMethod) {
-        val locPrefs = getApplication<Application>().getSharedPreferences(PrayerTimesViewModel.PREFS_LOCATION, Context.MODE_PRIVATE)
-        locPrefs.edit().putString(PrayerTimesViewModel.KEY_METHOD, method.name).apply()
-
-        viewModelScope.launch {
-            repository.updateCalculationMethod(method.idName)
-            _uiState.update { it.copy(calculationMethod = method) }
-            refreshPrayerTimesAndHijri()
-            showStatus("تم اعتماد طريقة الحساب: ${method.titleAr}")
-        }
-    }
-
-    fun adjustHijri(delta: Int) {
-        val currentAdjustment = _uiState.value.hijriAdjustment
-        val newAdjustment = (currentAdjustment + delta).coerceIn(-3, 3)
-        viewModelScope.launch {
-            repository.updateHijriAdjustment(newAdjustment)
-            _uiState.update { it.copy(hijriAdjustment = newAdjustment) }
-            refreshPrayerTimesAndHijri()
-            showStatus("تم تعديل التقويم الهجري بمقدار $newAdjustment يوم")
-        }
     }
 
     fun incrementDhikr(dhikr: DhikrEntity) {
@@ -412,15 +247,15 @@ class RafiqViewModel(
             _uiState.update { it.copy(settings = updated) }
             try {
                 SmartNotificationManager.setPrayerAlertEnabled(getApplication(), prayerKey, isEnabled)
-                SmartNotificationManager.rescheduleFromSavedLocation(getApplication())
+                SmartNotificationManager.rescheduleFromSettings(getApplication(), updated)
             } catch (_: Exception) {}
         }
     }
 
-    fun sendTestNotification(isPrayer: Boolean) {
+    fun sendTestNotification(isPrayer: Boolean, nextPrayerName: String? = null) {
         val context = getApplication<Application>()
         if (isPrayer) {
-            val prayer = _uiState.value.prayerTimes?.nextPrayerName ?: "الظهر"
+            val prayer = nextPrayerName ?: "الظهر"
             SmartNotificationManager.sendTestNotification(
                 context = context,
                 title = "حان الآن موعد أذان $prayer",
@@ -483,7 +318,9 @@ class RafiqViewModel(
     }
 
     fun setFontScale(scale: Float) {
-        _uiState.update { it.copy(fontScale = scale) }
+        val normalizedScale = scale.coerceIn(1.0f, 1.4f)
+        themePrefs.edit().putFloat("font_scale", normalizedScale).apply()
+        _uiState.update { it.copy(fontScale = normalizedScale) }
     }
 
     fun cycleFontScale() {
@@ -492,7 +329,7 @@ class RafiqViewModel(
             1.2f -> 1.4f
             else -> 1.0f
         }
-        _uiState.update { it.copy(fontScale = nextScale) }
+        setFontScale(nextScale)
     }
 
     private fun triggerHapticFeedback(isCompletion: Boolean = false) {
@@ -559,19 +396,10 @@ class RafiqViewModel(
         }
     }
 
-    /**
-     * Completes initial setup wizard and persists all initial choices atomically.
-     */
+    /** Completes the theme and notification portions of initial setup. */
     fun completeOnboarding(
         preset: com.example.ui.theme.AppThemePreset,
         themeMode: com.example.ui.theme.AppThemeMode,
-        city: com.example.service.CityPreset?,
-        isGps: Boolean = false,
-        gpsLat: Double? = null,
-        gpsLng: Double? = null,
-        gpsName: String? = null,
-        method: com.example.service.CalculationMethod = com.example.service.CalculationMethod.UMM_AL_QURA,
-        hijriAdjustment: Int = 0,
         prayerAlertsEnabled: Boolean = true
     ) {
         themePrefs.edit()
@@ -589,40 +417,21 @@ class RafiqViewModel(
             )
         }
 
-        val finalName = if (isGps) (gpsName ?: "موقعي الحالي") else (city?.nameAr ?: _uiState.value.cityName)
-        val finalLat = if (isGps) (gpsLat ?: _uiState.value.latitude) else (city?.latitude ?: _uiState.value.latitude)
-        val finalLng = if (isGps) (gpsLng ?: _uiState.value.longitude) else (city?.longitude ?: _uiState.value.longitude)
-
-        val locPrefs = getApplication<Application>().getSharedPreferences(PrayerTimesViewModel.PREFS_LOCATION, Context.MODE_PRIVATE)
-        locPrefs.edit()
-            .putFloat(PrayerTimesViewModel.KEY_LAT, finalLat.toFloat())
-            .putFloat(PrayerTimesViewModel.KEY_LNG, finalLng.toFloat())
-            .putString(PrayerTimesViewModel.KEY_LOCATION_NAME, finalName)
-            .putBoolean(PrayerTimesViewModel.KEY_IS_GPS, isGps)
-            .putString(PrayerTimesViewModel.KEY_METHOD, method.name)
-            .apply()
-
+        // Persist and schedule the five obligatory prayer alerts in one pass.
         viewModelScope.launch {
-            repository.updateLocation(finalName, finalLat, finalLng)
-            repository.updateCalculationMethod(method.idName)
-            if (hijriAdjustment != 0) {
-                repository.updateHijriAdjustment(hijriAdjustment)
+            val updatedSettings = _uiState.value.settings.copy(
+                fajrAlert = prayerAlertsEnabled,
+                dhuhrAlert = prayerAlertsEnabled,
+                asrAlert = prayerAlertsEnabled,
+                maghribAlert = prayerAlertsEnabled,
+                ishaAlert = prayerAlertsEnabled
+            )
+            repository.updateSettings(updatedSettings)
+            _uiState.update { it.copy(settings = updatedSettings) }
+            listOf("FAJR", "DHUHR", "ASR", "MAGHRIB", "ISHA").forEach { key ->
+                SmartNotificationManager.setPrayerAlertEnabled(getApplication(), key, prayerAlertsEnabled)
             }
-            _uiState.update {
-                it.copy(
-                    cityName = finalName,
-                    latitude = finalLat,
-                    longitude = finalLng,
-                    calculationMethod = method,
-                    hijriAdjustment = hijriAdjustment
-                )
-            }
-            refreshPrayerTimesAndHijri()
-        }
-
-        // Only the 5 obligatory prayers: Fajr, Dhuhr, Asr, Maghrib, Isha (NO Sunrise)
-        listOf("FAJR", "DHUHR", "ASR", "MAGHRIB", "ISHA").forEach { key ->
-            togglePrayerAlert(key, prayerAlertsEnabled)
+            SmartNotificationManager.rescheduleFromSettings(getApplication(), updatedSettings)
         }
         showStatus("مرحباً بك في رفيق المسلم! تم حفظ كافة الإعدادات بنجاح")
     }

@@ -4,8 +4,16 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,8 +41,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.service.CalculationMethod
 import com.example.service.PrayerTimesCalculator
+import com.example.data.local.QpcV2PackageInstaller
+import com.example.data.local.QpcV2PackageDownloader
+import com.example.data.local.QpcV2PackagePart
+import com.example.data.local.QpcV2DownloadProgress
+import com.example.data.local.QpcV2SignInRequiredException
+import com.example.data.model.toArabicDigits
 import com.example.ui.RafiqUiState
 import com.example.ui.RafiqViewModel
 import com.example.ui.components.AzanAudioExperienceCard
@@ -44,16 +59,48 @@ import com.example.ui.components.HijriDateRow
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.IslamicGold
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     uiState: RafiqUiState,
     viewModel: RafiqViewModel,
-    prayerTimesViewModel: com.example.ui.PrayerTimesViewModel? = null,
+    prayerTimesViewModel: com.example.ui.PrayerTimesViewModel,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var qpcInstallStatus by remember(context) {
+        mutableStateOf(QpcV2PackageInstaller.status(context))
+    }
+    var isDownloadingMushaf by remember { mutableStateOf(false) }
+    var showMushafSignIn by remember { mutableStateOf(false) }
+    var mushafDownloadMessage by remember { mutableStateOf<String?>(null) }
+    var mushafDownloadProgress by remember { mutableStateOf<QpcV2DownloadProgress?>(null) }
+
+    fun downloadMadinahV2() {
+        coroutineScope.launch {
+            isDownloadingMushaf = true
+            mushafDownloadMessage = null
+            try {
+                val status = QpcV2PackageDownloader.downloadAndInstall(context) { progress ->
+                    Handler(Looper.getMainLooper()).post { mushafDownloadProgress = progress }
+                }
+                qpcInstallStatus = status
+                mushafDownloadMessage = "اكتمل تنزيل مصحف المدينة V2 وتفعيله في قارئ الصفحات."
+                showMushafSignIn = false
+            } catch (_: QpcV2SignInRequiredException) {
+                showMushafSignIn = true
+                mushafDownloadMessage = "سجّل الدخول مرة واحدة داخل التطبيق ثم تابع التنزيل."
+            } catch (error: Exception) {
+                mushafDownloadMessage = error.message ?: "تعذّر تنزيل مصحف المدينة V2."
+            } finally {
+                isDownloadingMushaf = false
+            }
+        }
+    }
+    val prayerState by prayerTimesViewModel.uiState.collectAsStateWithLifecycle()
     var hasNotificationPermission by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -81,8 +128,7 @@ fun SettingsScreen(
         val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fineGranted || coarseGranted) {
-            viewModel.fetchPrayerTimesByGps(context)
-            prayerTimesViewModel?.fetchPrayerTimesByGps(context)
+            prayerTimesViewModel.fetchPrayerTimesByGps(context)
         }
     }
 
@@ -104,7 +150,7 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(PrayerTimesCalculator.POPULAR_CITIES) { city ->
-                        val isSelected = city.nameAr == uiState.cityName
+                        val isSelected = city.nameAr == (if (prayerState.isGpsLocation) prayerState.gpsLocationName else prayerState.currentCity.nameAr)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -114,8 +160,7 @@ fun SettingsScreen(
                                     else Color.Transparent
                                 )
                                 .clickable {
-                                    viewModel.selectCity(city)
-                                    prayerTimesViewModel?.selectCity(city)
+                                    prayerTimesViewModel.selectCity(city)
                                     showCityDialog = false
                                 }
                                 .padding(vertical = 12.dp, horizontal = 12.dp),
@@ -162,7 +207,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CalculationMethod.entries.forEach { method ->
-                        val isSelected = method == uiState.calculationMethod
+                        val isSelected = method == prayerState.calculationMethod
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -172,7 +217,7 @@ fun SettingsScreen(
                                     else Color.Transparent
                                 )
                                 .clickable {
-                                    viewModel.setCalculationMethod(method)
+                                    prayerTimesViewModel.setCalculationMethod(method)
                                     showMethodDialog = false
                                 }
                                 .padding(vertical = 10.dp, horizontal = 10.dp),
@@ -181,7 +226,7 @@ fun SettingsScreen(
                             RadioButton(
                                 selected = isSelected,
                                 onClick = {
-                                    viewModel.setCalculationMethod(method)
+                                    prayerTimesViewModel.setCalculationMethod(method)
                                     showMethodDialog = false
                                 }
                             )
@@ -282,6 +327,130 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = IslamicGold
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "مصحف المدينة V2",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (qpcInstallStatus.isReady) "مفعّل الآن في قارئ المصحف"
+                                else "تنسيق ٦٠٤ صفحة، مع تخطيطها وخطوطها المطابقة",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "الحجم قبل التنزيل: مخطط الصفحات ٩٩٬٤٨٣ بايت، نص الكلمات ١٬١٩٧٬٩٥٢ بايت، الخطوط ١٣٦٬٢٠٨٬١٤٨ بايت. الإجمالي ${QpcV2PackageDownloader.PACKAGE_SIZE_LABEL}. تُحفظ الصفحة للقراءة دون إنترنت.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    QpcV2PackagePart.entries.forEach { part ->
+                        val isInstalled = when (part) {
+                            QpcV2PackagePart.LAYOUT -> qpcInstallStatus.hasLayout
+                            QpcV2PackagePart.SCRIPT -> qpcInstallStatus.hasScript
+                            QpcV2PackagePart.FONTS -> qpcInstallStatus.pageFontCount == 604
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(part.title, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = if (part == QpcV2PackagePart.FONTS) {
+                                        "${qpcInstallStatus.pageFontCount.toArabicDigits()} / ٦٠٤ خط"
+                                    } else if (isInstalled) "تم التنزيل" else "لم يُنزّل بعد",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isInstalled) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (isDownloadingMushaf) {
+                        val progress = mushafDownloadProgress
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                progress = { progress?.let { it.receivedBytes.toFloat() / it.totalBytes.coerceAtLeast(1L) } ?: 0f },
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                            val downloadedMiB = (progress?.receivedBytes ?: 0L) / (1024f * 1024f)
+                            val totalMiB = (progress?.totalBytes ?: QpcV2PackageDownloader.PACKAGE_SIZE_BYTES) / (1024f * 1024f)
+                            Text(
+                                text = "${progress?.part?.title ?: "تجهيز التنزيل"} • %.1f / %.1f MiB".format(downloadedMiB, totalMiB),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        progress?.let {
+                            LinearProgressIndicator(
+                                progress = { it.receivedBytes.toFloat() / it.totalBytes.coerceAtLeast(1L) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    mushafDownloadMessage?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (qpcInstallStatus.isReady && !isDownloadingMushaf) {
+                                    MaterialTheme.colorScheme.primary
+                                } else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                    }
+
+                    Button(
+                        enabled = !isDownloadingMushaf && !qpcInstallStatus.isReady,
+                        onClick = { downloadMadinahV2() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.Download, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            when {
+                                qpcInstallStatus.isReady -> "تم تنزيله وتفعيله"
+                                isDownloadingMushaf -> "جارٍ التنزيل"
+                                else -> "تنزيل وتفعيل مصحف المدينة V2"
+                            }
+                        )
+                    }
+                    Text(
+                        text = "تُنزّل مكوّنات هذا التنسيق تلقائيًا عند الضغط على الزر. ملفات التلاوة الصوتية تظل اختيارية.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -584,7 +753,7 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = uiState.calculationMethod.titleAr,
+                                text = prayerState.calculationMethod.titleAr,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -615,7 +784,7 @@ fun SettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = uiState.cityName,
+                                    text = if (prayerState.isGpsLocation) prayerState.gpsLocationName ?: "موقعي الحالي" else prayerState.currentCity.nameAr,
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -672,21 +841,21 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             HijriDateRow(
-                                hijriDate = uiState.hijriDate,
+                                hijriDate = prayerState.hijriDate,
                                 textStyle = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                 textColor = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = if (uiState.hijriAdjustment != 0) "إزاحة: ${uiState.hijriAdjustment} يوم" else "التاريخ الطبيعي",
+                                text = if (prayerState.hijriAdjustment != 0) "إزاحة: ${prayerState.hijriAdjustment} يوم" else "التاريخ الطبيعي",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilledTonalIconButton(onClick = { viewModel.adjustHijri(-1) }) {
+                            FilledTonalIconButton(onClick = { prayerTimesViewModel.adjustHijri(-1) }) {
                                 Icon(Icons.Filled.Remove, contentDescription = "إنقاص يوم")
                             }
-                            FilledTonalIconButton(onClick = { viewModel.adjustHijri(1) }) {
+                            FilledTonalIconButton(onClick = { prayerTimesViewModel.adjustHijri(1) }) {
                                 Icon(Icons.Filled.Add, contentDescription = "زيادة يوم")
                             }
                         }
@@ -770,7 +939,12 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = { viewModel.sendTestNotification(isPrayer = true) },
+                            onClick = {
+                                viewModel.sendTestNotification(
+                                    isPrayer = true,
+                                    nextPrayerName = prayerState.prayerTimes?.nextPrayerName
+                                )
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -986,6 +1160,84 @@ fun SettingsScreen(
             onDismiss = { showCustomThemeStudio = false },
             sheetState = customThemeSheetState
         )
+    }
+
+    if (showMushafSignIn) {
+        MushafResourceSignInDialog(
+            onDismiss = { showMushafSignIn = false },
+            onContinue = {
+                CookieManager.getInstance().flush()
+                showMushafSignIn = false
+                downloadMadinahV2()
+            }
+        )
+    }
+}
+
+@Composable
+private fun MushafResourceSignInDialog(
+    onDismiss: () -> Unit,
+    onContinue: () -> Unit
+) {
+    val context = LocalContext.current
+    val webView = remember(context) {
+        WebView(context).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webViewClient = WebViewClient()
+            loadUrl("https://qul.tarteel.ai/users/sign_in")
+        }
+    }
+    DisposableEffect(webView) {
+        onDispose {
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.9f),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "تسجيل الدخول لتنزيل مصحف المدينة V2",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+                Text(
+                    text = "سجّل الدخول في الصفحة الرسمية؛ بيانات الدخول تبقى داخلها. بعد نجاح الدخول اضغط متابعة التنزيل.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                AndroidView(
+                    factory = { webView },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                        Text("لاحقًا")
+                    }
+                    Button(onClick = onContinue, modifier = Modifier.weight(1f)) {
+                        Text("متابعة التنزيل")
+                    }
+                }
+            }
+        }
     }
 }
 

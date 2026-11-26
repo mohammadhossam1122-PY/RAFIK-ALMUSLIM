@@ -11,6 +11,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.model.PrayerSettingsEntity
+import com.example.service.CalculationMethod
+import com.example.service.PrayerTimesCalculator
 import java.util.Calendar
 
 object SmartNotificationManager {
@@ -408,23 +411,13 @@ object SmartNotificationManager {
         } catch (_: Exception) {}
     }
 
-    fun rescheduleFromSavedLocation(context: Context) {
-        val prefs = context.getSharedPreferences(com.example.ui.PrayerTimesViewModel.PREFS_LOCATION, Context.MODE_PRIVATE)
-        val lat = prefs.getFloat(com.example.ui.PrayerTimesViewModel.KEY_LAT, 21.4225f).toDouble()
-        val lng = prefs.getFloat(com.example.ui.PrayerTimesViewModel.KEY_LNG, 39.8262f).toDouble()
-        val methodName = prefs.getString(com.example.ui.PrayerTimesViewModel.KEY_METHOD, com.example.service.CalculationMethod.UMM_AL_QURA.name)
-        val method = try {
-            com.example.service.CalculationMethod.valueOf(methodName ?: com.example.service.CalculationMethod.UMM_AL_QURA.name)
-        } catch (_: Exception) {
-            com.example.service.CalculationMethod.UMM_AL_QURA
-        }
-
+    fun rescheduleFromSettings(context: Context, settings: PrayerSettingsEntity) {
         val cal = Calendar.getInstance()
-        val calculated = com.example.service.PrayerTimesCalculator.calculate(
-            latitude = lat,
-            longitude = lng,
+        val calculated = PrayerTimesCalculator.calculate(
+            latitude = settings.latitude,
+            longitude = settings.longitude,
             date = cal,
-            method = method
+            method = CalculationMethod.fromId(settings.calculationMethod)
         )
         scheduleAllPrayers(
             context = context,

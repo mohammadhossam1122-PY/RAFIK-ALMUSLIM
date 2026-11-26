@@ -10,11 +10,15 @@ import com.example.data.local.QuranSearchResult
 import com.example.data.model.*
 import com.example.data.repository.QuranRepository
 import com.example.service.QuranAudioPlayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class QuranUiState(
     val allSurahs: List<SurahMeta> = emptyList(),
@@ -38,7 +42,7 @@ data class QuranUiState(
     val bookmark: QuranBookmark? = null,
     val fontSizeSp: Float = 22f,
     val useBoldFont: Boolean = false,
-    val isFullscreenReading: Boolean = false,
+    val isFullscreenReading: Boolean = true,
     val isFullPlayerOpen: Boolean = false,
     val isReciterSelectorOpen: Boolean = false
 )
@@ -71,6 +75,7 @@ class QuranViewModel(
 
     private val _uiState = MutableStateFlow(QuranUiState())
     val uiState: StateFlow<QuranUiState> = _uiState.asStateFlow()
+    private var ayahSearchJob: Job? = null
 
     init {
         val surahs = repository.getAllSurahs()
@@ -109,6 +114,7 @@ class QuranViewModel(
 
     fun onSearchQueryChanged(query: String) {
         val trimmed = query.trim()
+        ayahSearchJob?.cancel()
         val filterResult = com.example.guardian.ContentFilterEngine.checkText(trimmed)
         if (filterResult.isViolating) {
             _uiState.update { state ->
@@ -123,20 +129,28 @@ class QuranViewModel(
         }
 
         val surahMatches = filterSurahs(_uiState.value.allSurahs, trimmed, _uiState.value.selectedFilter)
-        
-        val ayahMatches = if (trimmed.length >= 2) {
-            QuranDataIndex.searchAyahs(application, trimmed, limit = 50)
-        } else {
-            emptyList()
-        }
-
         _uiState.update { state ->
             state.copy(
                 searchQuery = query,
                 filteredSurahs = surahMatches,
-                ayahSearchResults = ayahMatches,
-                isSearchingAyahs = trimmed.isNotEmpty()
+                ayahSearchResults = emptyList(),
+                isSearchingAyahs = trimmed.length >= 2
             )
+        }
+
+        if (trimmed.length < 2) return
+
+        ayahSearchJob = viewModelScope.launch {
+            delay(150)
+            QuranDataIndex.ensureInitialized(application)
+            val ayahMatches = withContext(Dispatchers.Default) {
+                QuranDataIndex.searchAyahs(trimmed)
+            }
+            if (_uiState.value.searchQuery == query) {
+                _uiState.update { state ->
+                    state.copy(ayahSearchResults = ayahMatches, isSearchingAyahs = false)
+                }
+            }
         }
     }
 

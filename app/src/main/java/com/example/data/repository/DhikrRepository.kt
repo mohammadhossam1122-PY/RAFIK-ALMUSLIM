@@ -115,4 +115,20 @@ class DhikrRepository(
     suspend fun updateLocation(cityName: String, lat: Double, lng: Double) = withContext(Dispatchers.IO) {
         dao.updateLocation(cityName, lat, lng)
     }
+
+    suspend fun updatePrayerConfiguration(
+        cityName: String,
+        latitude: Double,
+        longitude: Double,
+        calculationMethod: String,
+        hijriAdjustment: Int
+    ) = withContext(Dispatchers.IO) {
+        dao.updatePrayerConfiguration(
+            cityName = cityName,
+            latitude = latitude,
+            longitude = longitude,
+            calculationMethod = calculationMethod,
+            hijriAdjustment = hijriAdjustment
+        )
+    }
 }

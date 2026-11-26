@@ -21,11 +21,6 @@ class RafiqApplication : Application() {
         // Initialize Notification Channels
         SmartNotificationManager.initNotificationChannels(this)
 
-        // Schedule all 5 daily prayer alarms with AlarmManager
-        try {
-            SmartNotificationManager.rescheduleFromSavedLocation(this)
-        } catch (_: Exception) {}
-
         // Asynchronously initialize content filter and pre-warm Quran datasets on background IO thread
         applicationScope.launch(Dispatchers.IO) {
             com.example.guardian.ContentFilterEngine.init(this@RafiqApplication)

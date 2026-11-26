@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.location.Geocoder
+import android.location.Location
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -48,10 +49,12 @@ import com.example.ui.theme.AppThemePreset
 import com.example.ui.theme.CustomBackgroundMode
 import com.example.ui.theme.IslamicGold
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import java.util.Calendar
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +65,7 @@ fun OnboardingSetupScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val prayerUiState by prayerTimesViewModel.uiState.collectAsStateWithLifecycle()
     var currentStep by remember { mutableIntStateOf(0) }
@@ -77,12 +81,52 @@ fun OnboardingSetupScreen(
     var gpsLat by remember { mutableDoubleStateOf(prayerUiState.currentLatitude) }
     var gpsLng by remember { mutableDoubleStateOf(prayerUiState.currentLongitude) }
     var isGpsLocating by remember { mutableStateOf(false) }
+    var gpsErrorMessage by remember { mutableStateOf<String?>(null) }
 
     var selectedMethod by remember { mutableStateOf(prayerUiState.calculationMethod) }
-    var hijriDelta by remember { mutableIntStateOf(uiState.hijriAdjustment) }
+    var hijriDelta by remember(prayerUiState.hijriAdjustment) { mutableIntStateOf(prayerUiState.hijriAdjustment) }
     var prayerAlertsEnabled by remember { mutableStateOf(true) }
 
     val totalSteps = 4
+
+    fun acceptGpsLocation(location: Location) {
+        isGpsLocating = false
+        gpsErrorMessage = null
+        gpsLat = location.latitude
+        gpsLng = location.longitude
+        isGpsSelected = true
+        var resolvedName = "موقعي الحالي"
+        try {
+            val geocoder = Geocoder(context, Locale.forLanguageTag("ar"))
+            @Suppress("DEPRECATION")
+            val addresses = geocoder.getFromLocation(location.latitude, location.longitude, 1)
+            if (!addresses.isNullOrEmpty()) {
+                val address = addresses[0]
+                val city = address.locality ?: address.subAdminArea ?: address.adminArea
+                resolvedName = listOfNotNull(city, address.countryName).joinToString("، ")
+                    .ifBlank { "موقعي الحالي" }
+            }
+        } catch (_: Exception) {
+            // Coordinates remain usable if reverse geocoding is unavailable.
+        }
+        gpsCityName = resolvedName
+    }
+
+    fun useLastKnownLocation(fusedClient: FusedLocationProviderClient) {
+        fusedClient.lastLocation
+            .addOnSuccessListener { location ->
+                if (location != null) {
+                    acceptGpsLocation(location)
+                } else {
+                    isGpsLocating = false
+                    gpsErrorMessage = "لم يتوفر موقع حالي أو محفوظ. فعّل الموقع أو اختر مدينتك يدويًا."
+                }
+            }
+            .addOnFailureListener {
+                isGpsLocating = false
+                gpsErrorMessage = "تعذر الحصول على الموقع. فعّل الموقع أو اختر مدينتك يدويًا."
+            }
+    }
 
     // Location Permission Launcher
     val locationLauncher = rememberLauncherForActivityResult(
@@ -92,67 +136,51 @@ fun OnboardingSetupScreen(
         val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fineGranted || coarseGranted) {
             isGpsLocating = true
+            gpsErrorMessage = null
             val fused = LocationServices.getFusedLocationProviderClient(context)
             val cancelSource = CancellationTokenSource()
             try {
                 fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cancelSource.token)
                     .addOnSuccessListener { loc ->
-                        isGpsLocating = false
                         if (loc != null) {
-                            gpsLat = loc.latitude
-                            gpsLng = loc.longitude
-                            isGpsSelected = true
-                            var resolved = "موقعي الحالي"
-                            try {
-                                val geocoder = Geocoder(context, Locale.forLanguageTag("ar"))
-                                @Suppress("DEPRECATION")
-                                val list = geocoder.getFromLocation(loc.latitude, loc.longitude, 1)
-                                if (!list.isNullOrEmpty()) {
-                                    val addr = list[0]
-                                    val city = addr.locality ?: addr.subAdminArea ?: addr.adminArea
-                                    val country = addr.countryName
-                                    resolved = listOfNotNull(city, country).joinToString("، ")
-                                }
-                            } catch (_: Exception) {}
-                            gpsCityName = resolved
-                            // Immediately sync GPS to both ViewModels so Home and Prayer screens update
-                            prayerTimesViewModel.applyGpsLocation(loc.latitude, loc.longitude, resolved)
-                            viewModel.fetchPrayerTimesByGps(context)
+                            acceptGpsLocation(loc)
+                        } else {
+                            useLastKnownLocation(fused)
                         }
                     }
-                    .addOnFailureListener {
-                        isGpsLocating = false
-                    }
+                    .addOnFailureListener { useLastKnownLocation(fused) }
             } catch (_: SecurityException) {
                 isGpsLocating = false
+                gpsErrorMessage = "إذن الموقع غير متاح. اسمح للتطبيق باستخدام الموقع ثم أعد المحاولة."
+            } catch (_: Exception) {
+                useLastKnownLocation(fused)
             }
+        } else {
+            isGpsLocating = false
+            gpsErrorMessage = "لم يتم منح إذن الموقع. يمكنك اختيار مدينة يدويًا أو تفعيل الإذن."
         }
     }
 
     // Unified finalize function ensuring atomic persistence without race conditions
     val finalizeOnboarding: () -> Unit = {
-        prayerTimesViewModel.applyOnboardingSettings(
-            city = if (isGpsSelected) null else selectedCity,
-            isGps = isGpsSelected,
-            gpsLat = if (isGpsSelected) gpsLat else null,
-            gpsLng = if (isGpsSelected) gpsLng else null,
-            gpsName = if (isGpsSelected) (gpsCityName ?: "موقعي الحالي") else null,
-            method = selectedMethod
-        )
+        coroutineScope.launch {
+            prayerTimesViewModel.applyOnboardingSettings(
+                city = if (isGpsSelected) null else selectedCity,
+                isGps = isGpsSelected,
+                gpsLat = if (isGpsSelected) gpsLat else null,
+                gpsLng = if (isGpsSelected) gpsLng else null,
+                gpsName = if (isGpsSelected) (gpsCityName ?: "موقعي الحالي") else null,
+                method = selectedMethod,
+                hijriAdjustment = hijriDelta
+            )
 
-        viewModel.completeOnboarding(
-            preset = selectedPreset,
-            themeMode = selectedThemeMode,
-            city = if (isGpsSelected) null else selectedCity,
-            isGps = isGpsSelected,
-            gpsLat = if (isGpsSelected) gpsLat else null,
-            gpsLng = if (isGpsSelected) gpsLng else null,
-            gpsName = if (isGpsSelected) (gpsCityName ?: "موقعي الحالي") else null,
-            method = selectedMethod,
-            hijriAdjustment = hijriDelta,
-            prayerAlertsEnabled = prayerAlertsEnabled
-        )
-        onFinish()
+            viewModel.completeOnboarding(
+                preset = selectedPreset,
+                themeMode = selectedThemeMode,
+                prayerAlertsEnabled = prayerAlertsEnabled
+            )
+            onFinish()
+        }
     }
 
     Scaffold(
@@ -365,9 +393,11 @@ fun OnboardingSetupScreen(
                     1 -> StepLocation(
                         isGpsSelected = isGpsSelected,
                         gpsCityName = gpsCityName,
+                        gpsErrorMessage = gpsErrorMessage,
                         isLocating = isGpsLocating,
                         selectedCity = selectedCity,
                         onSelectGps = {
+                            gpsErrorMessage = null
                             locationLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -378,19 +408,14 @@ fun OnboardingSetupScreen(
                         onSelectCity = { city ->
                             selectedCity = city
                             isGpsSelected = false
+                            gpsErrorMessage = null
                             selectedMethod = city.defaultMethod
-                            prayerTimesViewModel.selectCity(city)
-                            viewModel.selectCity(city)
-                            prayerTimesViewModel.setCalculationMethod(city.defaultMethod)
-                            viewModel.setCalculationMethod(city.defaultMethod)
                         }
                     )
                     2 -> StepCalculationMethod(
                         selectedMethod = selectedMethod,
                         onSelectMethod = { method ->
                             selectedMethod = method
-                            prayerTimesViewModel.setCalculationMethod(method)
-                            viewModel.setCalculationMethod(method)
                         }
                     )
                     3 -> StepTimeAndAlerts(
@@ -399,7 +424,10 @@ fun OnboardingSetupScreen(
                         prayerAlertsEnabled = prayerAlertsEnabled,
                         onTogglePrayerAlerts = { prayerAlertsEnabled = it },
                         onTestSound = {
-                            viewModel.sendTestNotification(isPrayer = true)
+                            viewModel.sendTestNotification(
+                                isPrayer = true,
+                                nextPrayerName = prayerUiState.prayerTimes?.nextPrayerName
+                            )
                         }
                     )
                 }
@@ -971,6 +999,7 @@ private fun StepThemeAndAppearance(
 private fun StepLocation(
     isGpsSelected: Boolean,
     gpsCityName: String?,
+    gpsErrorMessage: String?,
     isLocating: Boolean,
     selectedCity: CityPreset,
     onSelectGps: () -> Unit,
@@ -1127,6 +1156,17 @@ private fun StepLocation(
                         )
                     }
                 }
+            }
+        }
+
+        if (gpsErrorMessage != null) {
+            item {
+                Text(
+                    text = gpsErrorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 

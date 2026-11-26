@@ -44,6 +44,7 @@ import com.example.ui.theme.IslamicGold
 @Composable
 fun QuranScreen(
     quranViewModel: QuranViewModel = viewModel(),
+    fontScale: Float = 1f,
     modifier: Modifier = Modifier
 ) {
     val uiState by quranViewModel.uiState.collectAsStateWithLifecycle()
@@ -53,6 +54,7 @@ fun QuranScreen(
         QuranReaderView(
             currentPageNumber = uiState.currentMushafPage,
             useBoldFont = uiState.useBoldFont,
+            fontScale = fontScale,
             onJumpToPage = { quranViewModel.openMushafPage(it) },
             onToggleBoldFont = { quranViewModel.toggleBoldFont() },
             onBookmark = { pNum, sNum, sName -> quranViewModel.saveBookmark(sNum, sName, 1, pNum) },

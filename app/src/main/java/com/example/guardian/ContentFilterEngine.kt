@@ -447,16 +447,18 @@ object ContentFilterEngine {
      * Removes ONLY the profane words and abusive phrases from the given text,
      * preserving all surrounding sentence context and other words typed by the user.
      */
-    fun sanitizeProfanity(text: String?): String {
+    fun sanitizeProfanity(text: String?, blockedWord: String? = null): String {
         if (text.isNullOrBlank()) return ""
 
         var result: String = text
 
         // 1. Sanitize direct animal abuse expressions first (e.g. "يا كلب", "انت حمار", "ابن الكلب")
-        for (pattern in DIRECT_ANIMAL_ABUSE_PATTERNS) {
-            try {
-                result = pattern.matcher(result).replaceAll(" ")
-            } catch (_: Exception) {}
+        if (blockedWord.isNullOrBlank()) {
+            for (pattern in DIRECT_ANIMAL_ABUSE_PATTERNS) {
+                try {
+                    result = pattern.matcher(result).replaceAll(" ")
+                } catch (_: Exception) {}
+            }
         }
 
         // 2. Collect all profanities: baseline + dynamic + custom + abusive phrases
@@ -472,7 +474,11 @@ object ContentFilterEngine {
         allProfanities.removeAll(CONTEXTUAL_ANIMAL_TERMS)
 
         // Sort descending by length so compound phrases ("ابن الكلب", "يا كلب") are matched before single words
-        val sortedList = allProfanities.filter { it.length >= 2 }.sortedByDescending { it.length }
+        val sortedList = if (!blockedWord.isNullOrBlank()) {
+            listOf(blockedWord)
+        } else {
+            allProfanities.filter { it.length >= 2 }.sortedByDescending { it.length }
+        }
 
         val tashkeel = "[\\u064B-\\u0652\\u0670\\u0640]*"
 
@@ -489,7 +495,8 @@ object ContentFilterEngine {
             }
             val wRegex = sb.toString()
             // Match with optional vocative particle "يا ", or prefixes "و", "ف", "ال", "وال"
-            val patternStr = "(?:\\b|(?<=[\\s،,.:;!؟?]))(?:(?:يا\\s*)|(?:[وفل]?ال)|[وفكب])?" + wRegex + "(?=\\b|[\\s،,.:;!؟?]|$)"
+            val patternStr = "(?<![\\p{L}\\p{N}])(?:(?:يا\\s*)|(?:[وفل]?ال)|[وفكب])?" +
+                    wRegex + "(?![\\p{L}\\p{N}])"
             try {
                 val pattern = Pattern.compile(patternStr, Pattern.CASE_INSENSITIVE)
                 result = pattern.matcher(result).replaceAll("")
@@ -498,6 +505,43 @@ object ContentFilterEngine {
 
         // Clean up multiple spaces and trim
         return result.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /** Removes only the text that caused this specific filter result. */
+    fun sanitizeMatchedContent(text: String?, filterResult: FilterResult): String {
+        if (text.isNullOrEmpty() || !filterResult.isViolating) return text.orEmpty()
+        val blockedWord = filterResult.matchedWord?.trim().orEmpty()
+        if (blockedWord.isEmpty()) return text
+
+        if (filterResult.category == ViolationCategory.PROFANITY ||
+            filterResult.category == ViolationCategory.CUSTOM_BLOCKED
+        ) {
+            return sanitizeProfanity(text, blockedWord)
+        }
+
+        val flexibleTerm = buildString {
+            val tashkeel = "[\\u064B-\\u0652\\u0670\\u0640]*"
+            for (character in blockedWord) {
+                when (character) {
+                    'ا', 'أ', 'إ', 'آ', 'ٱ' -> append("[اأإآٱ]").append(tashkeel)
+                    'ة', 'ه' -> append("[ةه]").append(tashkeel)
+                    'ي', 'ى' -> append("[يى]").append(tashkeel)
+                    ' ' -> append("\\s+")
+                    else -> append(Pattern.quote(character.toString())).append(tashkeel)
+                }
+            }
+        }
+
+        val literalPattern = Pattern.compile(
+            "(?<![\\p{L}\\p{N}])$flexibleTerm(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE
+        )
+        val literalMatcher = literalPattern.matcher(text)
+        if (literalMatcher.find()) {
+            return literalMatcher.replaceAll(" ").replace(Regex("\\s+"), " ").trim()
+        }
+
+        return text
     }
 
     /**
@@ -651,10 +695,21 @@ object ContentFilterEngine {
         // 7. Check URL Query & Wildcard Regex Patterns
         synchronized(loadedUrlRegexPatterns) {
             for ((regex, cat) in loadedUrlRegexPatterns) {
-                if (regex.matcher(rawLower).find() || regex.matcher(normalized).find()) {
+                val rawMatcher = regex.matcher(rawLower)
+                val normalizedMatcher = regex.matcher(normalized)
+                val matchedText = when {
+                    rawMatcher.find() -> (1..rawMatcher.groupCount())
+                        .mapNotNull { index -> rawMatcher.group(index)?.takeIf(String::isNotBlank) }
+                        .firstOrNull() ?: rawMatcher.group()
+                    normalizedMatcher.find() -> (1..normalizedMatcher.groupCount())
+                        .mapNotNull { index -> normalizedMatcher.group(index)?.takeIf(String::isNotBlank) }
+                        .firstOrNull() ?: normalizedMatcher.group()
+                    else -> null
+                }
+                if (matchedText != null) {
                     return FilterResult(
                         isViolating = true,
-                        matchedWord = regex.pattern(),
+                        matchedWord = matchedText,
                         category = cat
                     )
                 }

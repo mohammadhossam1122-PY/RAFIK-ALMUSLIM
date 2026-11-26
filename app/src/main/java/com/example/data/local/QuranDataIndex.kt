@@ -25,6 +25,7 @@ object QuranDataIndex {
 
     private val allAyahsList = ArrayList<Ayah>(6250)
     private val normalizedAyahsText = ArrayList<String>(6250)
+    private val officialSearchText = HashMap<Long, String>(6250)
     private val pageToAyahsMap = ConcurrentHashMap<Int, MutableList<Ayah>>()
     private val surahAyahKeyMap = ConcurrentHashMap<Long, Ayah>()
     private val tokenToAyahMap = ConcurrentHashMap<Int, Ayah>(90000)
@@ -81,8 +82,11 @@ object QuranDataIndex {
             .replace('آ', 'ا')
             .replace('ٱ', 'ا')
             .replace('ى', 'ي')
+            .replace('ؤ', 'و')
+            .replace('ئ', 'ي')
             .replace('ة', 'ه')
             .replace("ـ", "")
+            .replace(Regex("\\s+"), " ")
             .trim()
     }
 
@@ -91,6 +95,7 @@ object QuranDataIndex {
         synchronized(this) {
             if (isInitialized && allAyahsList.isNotEmpty()) return@synchronized
             try {
+                officialSearchText.putAll(OfflineQuranContent.getSearchText(context))
                 val jsonString = context.assets.open("quran_pages_extracted.json").bufferedReader().use { it.readText() }
                 val jsonArray = JSONArray(jsonString)
 
@@ -144,14 +149,16 @@ object QuranDataIndex {
                                     surahNumber = sNum,
                                     surahNameAr = sName
                                 )
+                                val sAyahKey = (sNum.toLong() shl 32) or (ayahNum.toLong() and 0xFFFFFFFFL)
 
                                 allAyahsList.add(ayah)
-                                normalizedAyahsText.add(normalizeArabic(ayahText))
+                                normalizedAyahsText.add(
+                                    normalizeArabic(officialSearchText[sAyahKey] ?: ayahText)
+                                )
 
                                 val pageList = pageToAyahsMap.getOrPut(pNum) { mutableListOf() }
                                 pageList.add(ayah)
 
-                                val sAyahKey = (sNum.toLong() shl 32) or (ayahNum.toLong() and 0xFFFFFFFFL)
                                 surahAyahKeyMap[sAyahKey] = ayah
 
                                 // Map all preceding words + marker to this Ayah
@@ -199,27 +206,17 @@ object QuranDataIndex {
         return if (idx in 0 until allAyahsList.size) allAyahsList[idx] else null
     }
 
-    fun searchAyahs(context: Context, rawQuery: String, limit: Int = 100): List<QuranSearchResult> {
+    fun searchAyahs(rawQuery: String): List<QuranSearchResult> {
         val q = normalizeArabic(rawQuery).lowercase()
         if (q.isEmpty()) return emptyList()
 
         val results = mutableListOf<QuranSearchResult>()
-        val numericVal = rawQuery.trim().toIntOrNull()
 
         for (i in allAyahsList.indices) {
             val ayah = allAyahsList[i]
             val normText = normalizedAyahsText[i]
 
-            var isMatch = false
             if (normText.contains(q)) {
-                isMatch = true
-            } else if (normalizeArabic(ayah.surahNameAr).contains(q)) {
-                isMatch = true
-            } else if (numericVal != null && (ayah.numberInSurah == numericVal || ayah.page == numericVal)) {
-                isMatch = true
-            }
-
-            if (isMatch) {
                 results.add(
                     QuranSearchResult(
                         ayah = ayah,
@@ -230,10 +227,12 @@ object QuranDataIndex {
                         matchedSnippet = ayah.textAr
                     )
                 )
-                if (results.size >= limit) break
             }
         }
-        return results
+        return results.sortedWith(
+            compareBy<QuranSearchResult> { it.surahNumber }
+                .thenBy { it.numberInSurah }
+        )
     }
 
     fun getAyahAudioUrl(surahNumber: Int, ayahNumber: Int, reciterSubfolder: String = "Alafasy_128kbps"): String {

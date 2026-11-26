@@ -256,7 +256,11 @@ class QuranAudioPlayer(
         val currentStatus = _audioState.value.status
 
         // If same surah and same reciter is paused, resume
-        if (currentSurah?.number == surah.number && currentReciter?.id == reciter.id && currentStatus == AudioPlaybackStatus.PAUSED) {
+        if (currentSurah?.number == surah.number &&
+            _audioState.value.currentAyah == null &&
+            currentReciter?.id == reciter.id &&
+            currentStatus == AudioPlaybackStatus.PAUSED
+        ) {
             resume()
             return
         }
@@ -266,6 +270,9 @@ class QuranAudioPlayer(
         _audioState.update {
             it.copy(
                 currentSurah = surah,
+                currentAyah = null,
+                isContinuousFromAyah = false,
+                isSingleAyahOnly = false,
                 reciter = reciter,
                 status = AudioPlaybackStatus.BUFFERING,
                 currentPositionMs = 0,

@@ -109,25 +109,15 @@ class GuardianAccessibilityService : AccessibilityService() {
 
             // 4. Handle text deletion / sanitization
             if (ContentFilterEngine.isAutoEraseEnabled(this)) {
-                if (filterResult.category == ViolationCategory.PROFANITY || filterResult.category == ViolationCategory.CUSTOM_BLOCKED) {
-                    // Delete ONLY the insult, keeping the rest of the typed message intact!
-                    val rawText = sourceNode?.text?.toString() ?: capturedText
-                    val cleanedText = ContentFilterEngine.sanitizeProfanity(rawText)
+                // Remove only the matched word/phrase and preserve all other typed text.
+                val rawText = sourceNode?.text?.toString() ?: capturedText
+                val cleanedText = ContentFilterEngine.sanitizeMatchedContent(rawText, filterResult)
+                if (cleanedText != rawText) {
                     setNodeText(sourceNode, cleanedText)
                     try {
                         val focusedNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                         if (focusedNode != null && focusedNode != sourceNode) {
                             setNodeText(focusedNode, cleanedText)
-                        }
-                    } catch (_: Exception) {
-                    }
-                } else {
-                    // For adult searches, gambling, porn domains, and proxies: erase completely!
-                    setNodeText(sourceNode, "")
-                    try {
-                        val focusedNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                        if (focusedNode != null && focusedNode != sourceNode) {
-                            setNodeText(focusedNode, "")
                         }
                     } catch (_: Exception) {
                     }
@@ -180,10 +170,43 @@ class GuardianAccessibilityService : AccessibilityService() {
         if (node == null) return
         try {
             if (node.isEditable) {
+                val oldText = node.text?.toString().orEmpty()
+                val oldSelectionStart = node.textSelectionStart
+                val oldSelectionEnd = node.textSelectionEnd
                 val arguments = Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
                 }
-                node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+                val updated = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)
+
+                if (updated && oldSelectionStart >= 0 && oldSelectionEnd >= 0) {
+                    var commonPrefix = 0
+                    val prefixLimit = minOf(oldText.length, newText.length)
+                    while (commonPrefix < prefixLimit && oldText[commonPrefix] == newText[commonPrefix]) {
+                        commonPrefix++
+                    }
+
+                    var commonSuffix = 0
+                    while (commonSuffix < oldText.length - commonPrefix &&
+                        commonSuffix < newText.length - commonPrefix &&
+                        oldText[oldText.lastIndex - commonSuffix] == newText[newText.lastIndex - commonSuffix]
+                    ) {
+                        commonSuffix++
+                    }
+
+                    val oldChangedEnd = oldText.length - commonSuffix
+                    val newChangedEnd = newText.length - commonSuffix
+                    fun adjusted(position: Int): Int = when {
+                        position <= commonPrefix -> position
+                        position >= oldChangedEnd -> position + (newChangedEnd - oldChangedEnd)
+                        else -> newChangedEnd
+                    }.coerceIn(0, newText.length)
+
+                    val selectionArguments = Bundle().apply {
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, adjusted(oldSelectionStart))
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, adjusted(oldSelectionEnd))
+                    }
+                    node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selectionArguments)
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()

@@ -80,9 +80,8 @@ fun PrayerTimesScreen(
 
     if (showFullHijriCalendar) {
         HijriCalendarScreen(
-            uiState = uiState,
-            prayerTimesViewModel = prayerTimesViewModel,
-            onAdjustHijri = { viewModel.adjustHijri(it) },
+            prayerState = prayerState,
+            onAdjustHijri = { prayerTimesViewModel.adjustHijri(it) },
             onBack = { showFullHijriCalendar = false },
             modifier = modifier
         )
@@ -107,7 +106,7 @@ fun PrayerTimesScreen(
     }
 
     val apiData = prayerState.prayerTimes
-    val localTimes = uiState.prayerTimes
+    val localTimes = apiData
 
     val fajrTime = apiData?.fajr?.ifBlank { localTimes?.fajr } ?: localTimes?.fajr ?: "--:--"
     val sunriseTime = apiData?.sunrise?.ifBlank { localTimes?.sunrise } ?: localTimes?.sunrise ?: "--:--"
@@ -137,7 +136,7 @@ fun PrayerTimesScreen(
         // --- 1. Spiritual Sacred Header (Greeting + Hijri Date) ---
         item {
             HijriCompactBar(
-                uiState = uiState,
+                prayerState = prayerState,
                 apiHijriDate = prayerState.prayerTimes?.hijriDate,
                 onOpenConverter = { showFullHijriCalendar = true }
             )
@@ -146,7 +145,7 @@ fun PrayerTimesScreen(
         // --- 2. Location & Next Prayer Hero Card ---
         item {
             NextPrayerHeroCard(
-                uiState = uiState,
+                prayerState = prayerState,
                 prayerTimesData = prayerState.prayerTimes,
                 cityName = displayCityName,
                 isGps = prayerState.isGpsLocation,
@@ -410,7 +409,6 @@ fun PrayerTimesScreen(
                                     else Color.Transparent
                                 )
                                 .clickable {
-                                    viewModel.selectCity(city)
                                     prayerTimesViewModel.selectCity(city)
                                     showCityDialog = false
                                 }
@@ -466,7 +464,6 @@ fun PrayerTimesScreen(
                                     else Color.Transparent
                                 )
                                 .clickable {
-                                    viewModel.setCalculationMethod(method)
                                     prayerTimesViewModel.setCalculationMethod(method)
                                     showMethodDialog = false
                                 }
@@ -502,9 +499,9 @@ fun PrayerTimesScreen(
 
 @Composable
 fun NextPrayerHeroCard(
-    uiState: RafiqUiState,
+    prayerState: com.example.ui.PrayerTimesUiState,
     prayerTimesData: PrayerTimesData? = null,
-    cityName: String = uiState.cityName,
+    cityName: String = if (prayerState.isGpsLocation) prayerState.gpsLocationName ?: "موقعي الحالي" else prayerState.currentCity.nameAr,
     isGps: Boolean = false,
     isLoading: Boolean = false,
     onSelectCityClick: () -> Unit,
@@ -512,7 +509,7 @@ fun NextPrayerHeroCard(
     onRefreshClick: () -> Unit,
     onSelectMethodClick: () -> Unit
 ) {
-    val times = uiState.prayerTimes
+    val times = prayerState.prayerTimes
     val remainingMillis = prayerTimesData?.timeRemainingMillis ?: times?.timeRemainingMillis ?: 0L
 
     val hours = (remainingMillis / (1000 * 60 * 60)) % 24
@@ -676,7 +673,7 @@ fun NextPrayerHeroCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "طريقة الحساب: ${prayerTimesData?.calculationMethod ?: uiState.calculationMethod.titleAr}",
+                            text = "طريقة الحساب: ${prayerTimesData?.calculationMethod ?: prayerState.calculationMethod.titleAr}",
                             style = MaterialTheme.typography.labelSmall.copy(color = Color.White),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -802,11 +799,11 @@ data class PrayerDisplayItem(
 
 @Composable
 fun HijriCompactBar(
-    uiState: RafiqUiState,
+    prayerState: com.example.ui.PrayerTimesUiState,
     apiHijriDate: String? = null,
     onOpenConverter: () -> Unit
 ) {
-    val hijri = uiState.hijriDate
+    val hijri = prayerState.hijriDate
     val displayHijriStr = hijri?.fullFormattedArabic
         ?: apiHijriDate?.ifBlank { null }
         ?: "1 رمضان 1448 هـ"
